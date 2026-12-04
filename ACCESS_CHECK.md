@@ -14,3 +14,8 @@ Name: Soham Chakraborty
 GitHub: swordboom
 Team: T06
 Date: 2026-12-04
+
+Name: Mrinal Gupta
+GitHub: mrinalg297
+Team: T06
+Date: 2026-12-05
