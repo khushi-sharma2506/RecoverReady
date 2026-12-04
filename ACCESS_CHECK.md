@@ -9,3 +9,8 @@ Name: Mohammed Ahsan Bagsaria
 GitHub: Ahsan47-HQ
 Team: T06
 Date: 2026-12-04
+
+Name: Soham Chakraborty
+GitHub: swordboom
+Team: T06
+Date: 2026-12-04
