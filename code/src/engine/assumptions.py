@@ -64,6 +64,15 @@ def _tier_weight() -> Dict[str, float]:
     return {"Tier-1": 100.0, "Tier-2": 10.0, "Tier-3": 1.0}
 
 
+def _provision_minutes() -> Dict[str, float]:
+    # rebuild a VM / recreate a cluster and its control plane before data can land
+    return {"container": 45.0, "vm": 20.0, "database": 20.0, "server": 20.0, "default": 20.0}
+
+
+def _startup_minutes() -> Dict[str, float]:
+    return {"container": 10.0, "database": 10.0, "vm": 5.0, "server": 5.0, "default": 5.0}
+
+
 # ID -> field name. The trace and the reports cite the ID.
 ASSUMPTION_IDS: Dict[str, str] = {
     "A0": "recoverable_time_basis",
@@ -85,6 +94,11 @@ ASSUMPTION_IDS: Dict[str, str] = {
     "A16": "tier_rank",
     "A17": "platform_family",
     "A18": "tier_weight",
+    "A19": "granular_families",
+    "A20": "rebuild_scenario_types",
+    "A21": "provision_minutes",
+    "A22": "startup_minutes",
+    "A23": "fair_share_min_streams",
 }
 
 
@@ -116,7 +130,7 @@ class Assumptions:
     # A12: platform -> allowed destination target types
     compatibility: Dict[str, Tuple[str, ...]] = field(default_factory=_compatibility)
     # A13: scenario types that need a clean room (an isolated destination)
-    clean_room_scenario_types: Tuple[str, ...] = ("RANSOMWARE",)
+    clean_room_scenario_types: Tuple[str, ...] = ("RANSOMWARE", "IDENTITY_COMPROMISE")
     # A14: security before data loss: require a CLEAN malware scan in every scenario
     require_clean_scan_always: bool = True
     # A15: scenario types where the fault happens at the incident time, so points at or after it are suspect
@@ -127,6 +141,15 @@ class Assumptions:
     platform_family: Dict[str, str] = field(default_factory=_platform_family)
     # A18: weight of each tier when the scheduler decides how many parallel streams a target runs
     tier_weight: Dict[str, float] = field(default_factory=_tier_weight)
+    # A19: platform families whose backups can restore a single file, table or record (granular)
+    granular_families: Tuple[str, ...] = ("database", "server", "vm")
+    # A20: scenario types that rebuild every affected workload's infrastructure when no overlay says which
+    rebuild_scenario_types: Tuple[str, ...] = ("OCP_VM_LOSS", "RACK_LOSS")
+    # A21 / A22: infrastructure rebuild and application start-up minutes per platform family
+    provision_minutes: Dict[str, float] = field(default_factory=_provision_minutes)
+    startup_minutes: Dict[str, float] = field(default_factory=_startup_minutes)
+    # A23: fair_share policy: streams each waiting criticality tier is guaranteed per target
+    fair_share_min_streams: int = 1
 
     def with_overrides(self, **overrides) -> "Assumptions":
         unknown = set(overrides) - set(self.__dataclass_fields__)

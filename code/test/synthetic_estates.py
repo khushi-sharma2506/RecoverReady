@@ -200,7 +200,26 @@ def scale(n=150):
     ], interval_h=4, days=5)
 
 
-ESTATES = {"healthy": healthy, "ransomware": ransomware, "capacity": capacity, "cycle": cycle, "messy": messy, "scale": scale}
+def extended():
+    """Every extended-scenario field on a dataset with no infrastructure overlay: the engine must fall
+    back to the seven files (identity from Identity edges, rebuild by scenario type, compute not assessed)."""
+    vault_eu = dict(target_id="TGT-CR", target_name="Clean room (synthetic)", target_type="Isolated Vault", region="Europe",
+                    capacity_tb=5, used_tb=4, available_tb=1.0, bandwidth_mbps=1000, concurrent_recoveries=2,
+                    isolated=True, immutable=True, enabled=True)
+    return estate(SMALL, FAST, DEPS, [
+        scenario("SYN701", "ACCIDENTAL_DELETION", ["WL006"], granular_volume_fraction=0.1, deleted_objects=["table X"]),
+        scenario("SYN702", "CAPACITY_SHORTAGE", ALL[:6], assess_compute=True, target_capacity_reduction_pct={"TGT001": 90},
+                 target_slot_overrides={"TGT003": 1}),
+        scenario("SYN703", "OCP_VM_LOSS", ["WL002", "WL007"], config_missing=["WL007"], volume_unavailable=["WL002"]),
+        scenario("SYN704", "IDENTITY_COMPROMISE", ["WL004"], identity_failures=["IDP_OUTAGE", "CREDENTIAL_VAULT_UNAVAILABLE"],
+                 compromise_start_time=iso(INCIDENT - timedelta(hours=3)), **CYBER),
+        scenario("SYN705", "RANSOMWARE", ["WL001", "WL004"], unavailable_regions=["India"],
+                 compromise_start_time=iso(INCIDENT - timedelta(hours=2)), restrict_sources_to_required_type=False,
+                 cross_region_bandwidth_mbps=500, additional_targets=[vault_eu], **CYBER),
+    ])
+
+
+ESTATES = {"extended": extended, "healthy": healthy, "ransomware": ransomware, "capacity": capacity, "cycle": cycle, "messy": messy, "scale": scale}
 
 
 # ----------------------------------------------------------------------------- invariants
@@ -229,9 +248,9 @@ def check_result(body, ds, scn, scope=None):
             online.append(p["online_minutes"])
             if v == "Met" and (rpo > 0.8 * p["rpo_objective_minutes"] or rto > 0.8 * p["rto_objective_minutes"]):
                 bad.append(f"{w}: Met but RPO {rpo:.0f}/{p['rpo_objective_minutes']} RTO {rto:.0f}/{p['rto_objective_minutes']}")
-            if v == "Failed" and rpo <= p["rpo_objective_minutes"] and rto <= p["rto_objective_minutes"]:
+            if v == "Failed" and rpo <= p["rpo_objective_minutes"] and rto <= p["rto_objective_minutes"]                     and p.get("validation_result") != "FAILED":
                 bad.append(f"{w}: Failed although both estimates are within objective")
-            parts = sum(b[k] for k in ("queue_minutes", "retrieve_minutes", "transfer_minutes", "restore_minutes",
+            parts = sum(b[k] for k in ("provision_minutes", "queue_minutes", "retrieve_minutes", "transfer_minutes", "restore_minutes", "startup_minutes",
                                        "dependency_wait_minutes", "validate_minutes"))
             if abs(parts - rto) > 0.6 or abs(p["online_minutes"] - rto) > 0.6:
                 bad.append(f"{w}: RTO parts {parts:.1f} / online {p['online_minutes']:.1f} / total {rto:.1f} disagree")

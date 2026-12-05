@@ -98,14 +98,16 @@ def _timing(run: EngineRun, o: WorkloadOutcome) -> Dict[str, Optional[float]]:
     a = run.assumptions
     sch = o.scheduled
     point = o.selection.selected.point if o.selection.selected else None
-    volume = recovery_volume_gb(o.workload, point, a)
+    volume = recovery_volume_gb(o.workload, point, a, o.scenario)
     c = sch.components if sch else None
     return {
+        "provision_minutes": _round(c.provision) if c else None,
         "queue_minutes": _round(c.queue) if c else None,
         "retrieval_minutes": _round(c.retrieve) if c else None,
         "transfer_minutes": _round(c.transfer) if c else None,
         "restore_processing_minutes": _round(c.restore) if c else None,
         "dependency_wait_minutes": _round(c.dep_wait) if c else None,
+        "startup_minutes": _round(c.startup) if c else None,
         "validation_minutes": _round(c.validate) if c else None,
         "estimated_rto_minutes": _round(c.total) if c else None,
         "p50_minutes": _round(o.p50),

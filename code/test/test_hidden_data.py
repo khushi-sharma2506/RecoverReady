@@ -38,6 +38,13 @@ def simulate(**body):
     return client.post("/api/v1/simulate", json=body)
 
 
+def stable(body):
+    """A result minus what legitimately differs run to run (its ID and the wall-clock scheduler time)."""
+    out = {k: v for k, v in body.items() if k != "simulation_id"}
+    out["schedule_stats"] = {k: v for k, v in body.get("schedule_stats", {}).items() if k != "scheduler_execution_ms"}
+    return out
+
+
 # ----------------------------------------------------------------------------- well-formed estates
 
 @pytest.mark.parametrize("name", sorted(se.ESTATES))
@@ -52,7 +59,7 @@ def test_every_scenario_of_every_estate_is_consistent(name, tmp_path, monkeypatc
         body = r.json()
         assert se.check_result(body, ds, scn) == [], sid
         again = simulate(scenario_id=sid).json()
-        assert {k: v for k, v in again.items() if k != "simulation_id"} == {k: v for k, v in body.items() if k != "simulation_id"}
+        assert stable(again) == stable(body)
         if name == "scale":
             continue
         fast = client.post("/api/v1/what-if", json={"scenario_id": sid, "bandwidth_mbps_override": 100000}).json()
@@ -63,7 +70,8 @@ def test_every_scenario_of_every_estate_is_consistent(name, tmp_path, monkeypatc
                 assert p["rto_breakdown"]["total_minutes"] <= base[p["workload_id"]] + 0.6
         loose = client.post("/api/v1/what-if", json={"scenario_id": sid, "rto_target_override_minutes": 10 ** 6,
                                                      "rpo_target_override_minutes": 10 ** 6}).json()
-        assert not [p for p in loose["workload_plans"] if p["verdict"] in ("Failed", "At risk")]
+        assert not [p for p in loose["workload_plans"] if p["verdict"] in ("Failed", "At risk")
+                    and p["validation_result"] != "FAILED"]  # a failed validation stays Failed at any objective
 
 
 def verdicts(sid):

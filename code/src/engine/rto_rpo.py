@@ -1,7 +1,8 @@
 """RPO and RTO estimates, the recovery scheduler, Monte Carlo ranges and verdicts.
 
     RPO_est = incident_time - recoverable time of the selected point (A0: the job's start)
-    RTO_est = T_queue + T_retrieve + V_transfer / Th_eff + T_restore + T_dep_wait + T_validate
+    RTO_est = T_provision + T_queue + T_retrieve + V_transfer / Th_eff + T_restore + T_dep_wait + T_startup + T_validate
+    (T_provision and T_startup are zero unless the scenario rebuilds the workload's infrastructure)
 
 Units: minutes, decimal GB, megabits per second. 1 GB = 8,000 megabits, so
 V_transfer / Th_eff in minutes = GB x 8,000 / (Mbps x 60).
@@ -15,7 +16,6 @@ Verdicts (A5 = 0.8):
 from __future__ import annotations
 
 import hashlib
-import heapq
 import random
 import statistics
 from dataclasses import dataclass, field
@@ -29,7 +29,9 @@ from src.models import RtoBreakdown, Verdict
 from .assumptions import DEFAULT_ASSUMPTIONS, Assumptions
 
 MEGABITS_PER_GB = 8000.0
-COMPONENTS = ("queue", "retrieve", "transfer", "restore", "dep_wait", "validate")
+COMPONENTS = ("provision", "queue", "retrieve", "transfer", "restore", "dep_wait", "startup", "validate")
+# Only non-zero in scenarios that rebuild infrastructure (A22/A23); left out of traces when zero.
+OPTIONAL_COMPONENTS = ("provision", "startup")
 
 
 # ---------------------------------------------------------------- verdicts
@@ -104,11 +106,13 @@ def validate_minutes(platform: str, a: Assumptions = DEFAULT_ASSUMPTIONS) -> flo
 
 @dataclass
 class RtoComponents:
+    provision: float = 0.0
     queue: float = 0.0
     retrieve: float = 0.0
     transfer: float = 0.0
     restore: float = 0.0
     dep_wait: float = 0.0
+    startup: float = 0.0
     validate: float = 0.0
 
     @property
@@ -172,11 +176,13 @@ def to_breakdown(
     exceed_prob: Optional[float] = None,
 ) -> RtoBreakdown:
     return RtoBreakdown(
+        provision_minutes=round(c.provision, 1),
         queue_minutes=round(c.queue, 1),
         retrieve_minutes=round(c.retrieve, 1),
         transfer_minutes=round(c.transfer, 1),
         restore_minutes=round(c.restore, 1),
         dependency_wait_minutes=round(c.dep_wait, 1),
+        startup_minutes=round(c.startup, 1),
         validate_minutes=round(c.validate, 1),
         total_minutes=round(c.total, 1),
         p50_minutes=round(p50, 1),
@@ -186,6 +192,9 @@ def to_breakdown(
 
 
 # ---------------------------------------------------------------- scheduler
+
+WAN_LINK = "cross-region link"
+
 
 @dataclass
 class RecoveryJob:
@@ -200,6 +209,10 @@ class RecoveryJob:
     volume_gb: float
     priority: Tuple
     tier: str = ""
+    source_target_id: str = ""  # empty: a private source link (tests); same as target_id: one shared link
+    cross_region: bool = False  # uses the scenario's capped cross-region link, if any
+    provision: float = 0.0  # A22: rebuild infrastructure before data can land (no stream held)
+    startup: float = 0.0  # A23: start the application after its prerequisites are online
 
 
 @dataclass
@@ -216,82 +229,204 @@ class ScheduledRecovery:
     trace: List[str] = field(default_factory=list)
 
 
-def _place_on_target(tjobs: Sequence[RecoveryJob], k: int, a: Assumptions):
-    """List-schedule one target's jobs (already in priority order) on k parallel streams."""
-    share = tjobs[0].target_bandwidth_mbps / min(k, len(tjobs))
-    free = [0.0] * k
-    heapq.heapify(free)
-    placed = []
-    for j in tjobs:
-        start = heapq.heappop(free)
-        nominal = min(share, j.source_bandwidth_mbps)
-        c = RtoComponents(
-            queue=start,
-            retrieve=a.retrieve_minutes.get(j.source_type, a.default_retrieve_minutes),
-            transfer=transfer_minutes(j.volume_gb, nominal, a.network_efficiency),
-            restore=restore_minutes(j.volume_gb, j.platform, a),
-            validate=validate_minutes(j.platform, a),
-        )
-        finish = start + c.retrieve + c.transfer + c.restore
-        heapq.heappush(free, finish)
-        placed.append((j, start, finish, c, share, nominal))
-    return placed
+@dataclass
+class ScheduleStats:
+    """What the shared resources went through; every peak must stay within its limit."""
+    streams: Dict[str, int]
+    link_capacity_mbps: Dict[str, float]
+    link_peak_mbps: Dict[str, float]
+    peak_concurrent: Dict[str, int]
+    slot_limit: Dict[str, int]
+    policy: str
+
+
+def _links(j: RecoveryJob) -> List[str]:
+    links = [j.target_id]
+    src = j.source_target_id or f"source of {j.workload_id}"
+    if src != j.target_id:
+        links.append(src)
+    if j.cross_region:
+        links.append(WAN_LINK)
+    return links
+
+
+def _caps(jobs: Sequence[RecoveryJob], wan_mbps: Optional[float]) -> Dict[str, float]:
+    caps: Dict[str, float] = {}
+    for j in jobs:
+        caps[j.target_id] = j.target_bandwidth_mbps
+        caps[j.source_target_id or f"source of {j.workload_id}"] = j.source_bandwidth_mbps
+    if wan_mbps is not None:
+        caps[WAN_LINK] = float(wan_mbps)
+    return caps
+
+
+def max_min_rates(flows: Dict[int, List[str]], caps: Dict[str, float]) -> Dict[int, float]:
+    """Max-min fair Mbps per flow (progressive filling): the tightest link is split evenly among its
+    flows, those flows are fixed, and the rest share what is left. No link ever exceeds its cap."""
+    left = {l: max(caps.get(l, float("inf")), 0.0) for f in flows.values() for l in f}
+    open_flows = {f: links for f, links in flows.items()}
+    rates: Dict[int, float] = {}
+    while open_flows:
+        users: Dict[str, List[int]] = {}
+        for f, links in open_flows.items():
+            for l in links:
+                users.setdefault(l, []).append(f)
+        link = min(users, key=lambda l: (left[l] / len(users[l]), l))
+        share = left[link] / len(users[link])
+        for f in users[link]:
+            rates[f] = share
+            for l in open_flows.pop(f):
+                left[l] = max(left[l] - share, 0.0)
+    return rates
+
+
+def _pick(queue: List[int], jobs: Sequence[RecoveryJob], running_tiers: Dict[str, int], ready: Set[int],
+          policy: str, min_streams: int = 1) -> Optional[int]:
+    """Next job for a free stream: highest priority that is ready; under fair_share (A24) a tier with
+    waiting work and nothing running on this target goes first."""
+    waiting = [i for i in queue if i in ready]
+    if not waiting:
+        return None
+    if policy == "fair_share":
+        starved = [i for i in waiting if running_tiers.get(jobs[i].tier, 0) < min_streams]
+        if starved and len({jobs[i].tier for i in waiting}) > 1:
+            return starved[0]
+    return waiting[0]
+
+
+def _simulate(jobs: Sequence[RecoveryJob], streams: Dict[str, int], a: Assumptions, wan_mbps: Optional[float],
+              policy: str, min_streams: int = 1):
+    """Discrete-event run of every recovery at once. Per job: provision (no stream), then on a stream
+    retrieve, transfer (shared links, rates recomputed at every start/finish) and restore."""
+    n = len(jobs)
+    caps = _caps(jobs, wan_mbps)
+    order = sorted(range(n), key=lambda i: jobs[i].priority)
+    queues: Dict[str, List[int]] = {}
+    for i in order:
+        queues.setdefault(jobs[i].target_id, []).append(i)
+    retrieve = [a.retrieve_minutes.get(j.source_type, a.default_retrieve_minutes) for j in jobs]
+    restore = [restore_minutes(j.volume_gb, j.platform, a) for j in jobs]
+    start, tx_start, tx_end, finish = ([float("inf")] * n for _ in range(4))
+    ready: Set[int] = {i for i in range(n) if jobs[i].provision <= 0}
+    active: Dict[int, List[float]] = {i: [0, jobs[i].provision] for i in range(n) if jobs[i].provision > 0}
+    running: Dict[str, Dict[str, int]] = {t: {} for t in queues}
+    slot_limit = {t: max(jobs[q[0]].target_slots, 1) for t, q in queues.items()}
+    peak_link: Dict[str, float] = {l: 0.0 for l in caps}
+    peak_run: Dict[str, int] = {t: 0 for t in queues}
+    per_min = a.network_efficiency * 60.0
+    t = 0.0
+    while True:
+        for tid, q in queues.items():
+            while sum(running[tid].values()) < streams.get(tid, 1):
+                i = _pick(q, jobs, running[tid], ready, policy, min_streams)
+                if i is None:
+                    break
+                q.remove(i)
+                start[i] = t
+                active[i] = [1, retrieve[i]]
+                running[tid][jobs[i].tier] = running[tid].get(jobs[i].tier, 0) + 1
+            peak_run[tid] = max(peak_run[tid], sum(running[tid].values()))
+        if not active:
+            break
+        moving = {i: _links(jobs[i]) for i, s in active.items() if s[0] == 2}
+        rates = max_min_rates(moving, caps)
+        for l in peak_link:
+            peak_link[l] = max(peak_link[l], sum(r for i, r in rates.items() if l in moving[i]))
+        steps = [s[1] if s[0] != 2 else (s[1] / (rates[i] * per_min) if rates[i] > 0 else float("inf"))
+                 for i, s in active.items()]
+        dt = min(steps)
+        if dt == float("inf"):  # only transfers with no bandwidth remain: they never finish
+            break
+        t += dt
+        for i, s in list(active.items()):
+            s[1] -= rates[i] * per_min * dt if s[0] == 2 else dt
+            while i in active and s[1] <= 1e-9:
+                s[0] += 1
+                if s[0] == 1:  # provisioned: may now take a stream
+                    del active[i]
+                    ready.add(i)
+                elif s[0] == 2:
+                    tx_start[i], s[1] = t, jobs[i].volume_gb * MEGABITS_PER_GB
+                elif s[0] == 3:
+                    tx_end[i], s[1] = t, restore[i]
+                else:
+                    finish[i] = t
+                    del active[i]
+                    tier_runs = running[jobs[i].target_id]
+                    tier_runs[jobs[i].tier] -= 1
+    stats = ScheduleStats(dict(streams), caps, peak_link, peak_run, slot_limit, policy)
+    return [(jobs[i], start[i], tx_start[i], tx_end[i], finish[i], retrieve[i], restore[i]) for i in range(n)], stats
 
 
 def _weighted_finish(placed, a: Assumptions) -> Tuple[float, float]:
-    weighted = sum(a.tier_weight.get(j.tier, 1.0) * (finish + c.validate) for j, _, finish, c, _, _ in placed)
-    makespan = max(finish for _, _, finish, _, _, _ in placed)
+    weighted = sum(a.tier_weight.get(j.tier, 1.0) * (finish + validate_minutes(j.platform, a)) for j, *_r, finish, _rt, _rs in placed)
+    makespan = max(p[4] for p in placed)
     return weighted, makespan
 
 
-def schedule(jobs: Sequence[RecoveryJob], graph: nx.DiGraph, a: Assumptions = DEFAULT_ASSUMPTIONS,
-             blocked: Iterable[str] = ()) -> Tuple[Dict[str, ScheduledRecovery], Set[str]]:
-    """List-schedule data restores onto target slots, then bring workloads online in dependency order.
+def run_schedule(jobs: Sequence[RecoveryJob], graph: nx.DiGraph, a: Assumptions = DEFAULT_ASSUMPTIONS,
+                 blocked: Iterable[str] = (), wan_mbps: Optional[float] = None,
+                 policy: str = "tier_weighted", min_streams: int = 1) -> Tuple[Dict[str, ScheduledRecovery], Set[str], Optional[ScheduleStats]]:
+    """Schedule every data restore at once, then bring workloads online in dependency order.
 
-    * Jobs take the earliest free slot in priority order (wave, tier, RTO).
-    * A target's bandwidth is split evenly across the streams it runs at once. More streams are not
-      always faster on a bandwidth-bound link, so the scheduler tries 1..``concurrent_recoveries``
-      streams and keeps the count with the lowest tier-weighted finish time (A18). Extra slots can
-      therefore never make that objective worse.
-    * Data restores ignore dependencies; going online waits for every prerequisite in this run.
-    * A workload whose prerequisite is blocked is blocked too (returned in the second value).
+    * Each target runs up to ``concurrent_recoveries`` streams. A job takes a free stream in priority
+      order (wave, tier, RTO) once its infrastructure is provisioned, and gives it back when its restore
+      ends, so the next queued job starts then.
+    * A transfer uses its destination link, its source repository link (once, if they are the same
+      target) and, across regions, the scenario's capped cross-region link. Rates are max-min fair and
+      recomputed whenever a transfer starts or ends, so bandwidth freed by one job goes to the others.
+    * More streams are not always faster on a shared link, so for each target in turn the scheduler
+      tries 1..slots streams and keeps the count with the lowest tier-weighted finish (A18).
+    * Going online waits for every prerequisite in this run, then the application starts (A23) and is
+      validated. A workload whose prerequisite is blocked is blocked too (second value).
     Times are minutes from the incident.
     """
     blocked_set: Set[str] = set(blocked)
-    by_target: Dict[str, List[RecoveryJob]] = {}
-    for j in jobs:
-        by_target.setdefault(j.target_id, []).append(j)
+    if not jobs:
+        return {}, blocked_set, None
+    tids = sorted({j.target_id for j in jobs})
+    limit = {t: min(max(next(j.target_slots for j in jobs if j.target_id == t), 1),
+                    sum(1 for j in jobs if j.target_id == t)) for t in tids}
+    streams = {t: 1 for t in tids}
+    tried: Dict[str, str] = {}
+    for tid in tids:
+        options = []
+        for k in range(1, limit[tid] + 1):
+            placed, stats = _simulate(jobs, {**streams, tid: k}, a, wan_mbps, policy, min_streams)
+            weighted, makespan = _weighted_finish(placed, a)
+            options.append((weighted, makespan, k, placed, stats))
+        streams[tid] = min(options, key=lambda o: (o[0], o[1], o[2]))[2]
+        tried[tid] = f"tried 1-{limit[tid]}"
+    placed, stats = _simulate(jobs, streams, a, wan_mbps, policy, min_streams)
 
     restore: Dict[str, Tuple[float, float, RtoComponents, float, float, List[str]]] = {}
-    tid_of: Dict[str, str] = {}
-    for tid in sorted(by_target):
-        tjobs = sorted(by_target[tid], key=lambda j: j.priority)
-        slots = max(tjobs[0].target_slots, 1)
-        options = []
-        for k in range(1, min(slots, len(tjobs)) + 1):
-            placed = _place_on_target(tjobs, k, a)
-            weighted, makespan = _weighted_finish(placed, a)
-            options.append((weighted, makespan, k, placed))
-        weighted, makespan, k, placed = min(options, key=lambda o: (o[0], o[1], o[2]))
-        why = (
-            f"Streams: {k} of {slots} slot(s) on {tid} in use; tried 1-{min(slots, len(tjobs))}, "
-            f"{k} gives the lowest tier-weighted finish (A18)"
-        )
-        if k < min(slots, len(tjobs)):
-            why += f"; more streams would split {tjobs[0].target_bandwidth_mbps:,.0f} Mbps further and delay higher tiers"
-        for j, start, finish, c, share, nominal in placed:
-            trace = [
-                why,
-                f"T_queue = {start:,.1f} min: waits for a free stream on {tid} (priority by wave, tier, RTO)",
-                f"T_retrieve = {c.retrieve:,.1f} min for source type {j.source_type} (A2)",
-                f"Th_eff = min({share:,.0f} Mbps share of {tid} [{j.target_bandwidth_mbps:,.0f} Mbps / {min(k, len(tjobs))} streams], "
-                f"source {j.source_bandwidth_mbps:,.0f} Mbps) x {a.network_efficiency} (A1) = {nominal * a.network_efficiency:,.0f} Mbps",
-                f"V_transfer / Th_eff = {j.volume_gb:,.0f} GB x 8,000 / ({nominal * a.network_efficiency:,.0f} Mbps x 60) = {c.transfer:,.1f} min",
-                f"T_restore = {c.restore:,.1f} min ({a.family(j.platform)} profile, A3)",
-                f"T_validate = {c.validate:,.1f} min ({a.family(j.platform)} checks, A4)",
-            ]
-            restore[j.workload_id] = (start, finish, c, share, nominal * a.network_efficiency, trace)
-            tid_of[j.workload_id] = tid
+    job_of: Dict[str, RecoveryJob] = {}
+    for j, st, txs, txe, fin, ret, rst in placed:
+        tid = j.target_id
+        slots = max(j.target_slots, 1)
+        c = RtoComponents(provision=j.provision, queue=max(st - j.provision, 0.0), retrieve=ret,
+                          transfer=(txe - txs) if fin < float("inf") else float("inf"), restore=rst,
+                          startup=j.startup, validate=validate_minutes(j.platform, a))
+        nominal = (j.volume_gb * MEGABITS_PER_GB / (c.transfer * 60.0 * a.network_efficiency)
+                   if 0 < c.transfer < float("inf") else (min(j.target_bandwidth_mbps, j.source_bandwidth_mbps) if c.transfer == 0 else 0.0))
+        links = _links(j)
+        why = f"Streams: {streams[tid]} of {slots} slot(s) on {tid} in use; {tried[tid]}, lowest tier-weighted finish (A18)"
+        trace = [why]
+        if j.provision:
+            trace.append(f"T_provision = {j.provision:,.1f} min: rebuild {a.family(j.platform)} infrastructure first (A22)")
+        trace += [
+            f"T_queue = {c.queue:,.1f} min: waits for a free stream on {tid} (priority by wave, tier, RTO; policy {stats.policy})",
+            f"T_retrieve = {c.retrieve:,.1f} min for source type {j.source_type} (A2)",
+            f"Th_eff = {nominal:,.0f} Mbps average max-min fair share of {', '.join(links)} "
+            f"(recomputed as transfers start and end) x {a.network_efficiency} (A1) = {nominal * a.network_efficiency:,.0f} Mbps",
+            f"V_transfer / Th_eff = {j.volume_gb:,.0f} GB x 8,000 / ({nominal * a.network_efficiency:,.0f} Mbps x 60) = {c.transfer:,.1f} min",
+            f"T_restore = {c.restore:,.1f} min ({a.family(j.platform)} profile, A3)",
+        ]
+        if j.startup:
+            trace.append(f"T_startup = {j.startup:,.1f} min: start the application once prerequisites are online (A23)")
+        trace.append(f"T_validate = {c.validate:,.1f} min ({a.family(j.platform)} checks, A4)")
+        restore[j.workload_id] = (st, fin, c, nominal, nominal * a.network_efficiency, trace)
+        job_of[j.workload_id] = j
 
     result: Dict[str, ScheduledRecovery] = {}
     order = [n for n in nx.lexicographical_topological_sort(graph)] if nx.is_directed_acyclic_graph(graph) else sorted(graph.nodes)
@@ -311,7 +446,7 @@ def schedule(jobs: Sequence[RecoveryJob], graph: nx.DiGraph, a: Assumptions = DE
             if p in result and result[p].online > ready:
                 ready, binding = result[p].online, p
         c.dep_wait = max(0.0, ready - finish)
-        online = finish + c.dep_wait + c.validate
+        online = finish + c.dep_wait + c.startup + c.validate
         if binding is not None and c.dep_wait > 0:
             trace.append(f"T_dep_wait = {c.dep_wait:,.1f} min: waits for {binding} online at {ready:,.1f} min")
         elif binding is not None:
@@ -319,7 +454,15 @@ def schedule(jobs: Sequence[RecoveryJob], graph: nx.DiGraph, a: Assumptions = DE
         else:
             trace.append("T_dep_wait = 0 min: no prerequisite in this run")
         trace.append(
-            "RTO_est = " + " + ".join(f"{getattr(c, k):,.1f}" for k in COMPONENTS) + f" = {c.total:,.1f} min"
+            "RTO_est = " + " + ".join(f"{getattr(c, k):,.1f}" for k in COMPONENTS if getattr(c, k) or k not in OPTIONAL_COMPONENTS)
+            + f" = {c.total:,.1f} min"
         )
-        result[wid] = ScheduledRecovery(wid, tid_of[wid], c, start, finish, online, share, eff, binding, trace)
-    return result, blocked_set - set(result)
+        result[wid] = ScheduledRecovery(wid, job_of[wid].target_id, c, start, finish, online, share, eff, binding, trace)
+    return result, blocked_set - set(result), stats
+
+
+def schedule(jobs: Sequence[RecoveryJob], graph: nx.DiGraph, a: Assumptions = DEFAULT_ASSUMPTIONS,
+             blocked: Iterable[str] = ()) -> Tuple[Dict[str, ScheduledRecovery], Set[str]]:
+    """``run_schedule`` without the resource statistics."""
+    result, blocked_out, _ = run_schedule(jobs, graph, a, blocked)
+    return result, blocked_out

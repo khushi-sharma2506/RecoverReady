@@ -38,7 +38,8 @@ def test_result_matches_the_api_contract(dataset):
 def test_same_inputs_same_answer_and_hash(dataset):
     a = run_simulation(dataset, SimulationRequest(scenario_id="SCN001"))
     b = run_simulation(dataset, SimulationRequest(scenario_id="SCN001"))
-    assert a == b
+    timeless = {"schedule_stats": {"scheduler_execution_ms"}}  # the only wall-clock value in a result
+    assert a.model_dump(exclude=timeless) == b.model_dump(exclude=timeless)
     c = run_simulation(dataset, SimulationRequest(scenario_id="SCN001", seed=7))
     assert c.inputs_hash != a.inputs_hash
 

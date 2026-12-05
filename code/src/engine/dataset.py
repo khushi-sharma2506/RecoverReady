@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from src.models import (
     BackupJob,
+    InfrastructureOverlay,
     BackupPolicy,
     DependencyEdge,
     RecoveryPoint,
@@ -39,6 +40,17 @@ DATA_FILES = (
     "scenarios.json",
 )
 ZIP_RELATIVE = Path("docs") / "Data and FAQs" / "data.zip"
+OVERLAY_FILE = "infrastructure_overlay.json"  # optional 8th file: racks, hosts, clusters, compute, identity
+BUILTIN_OVERLAY = Path(__file__).resolve().parents[1] / "adapters" / OVERLAY_FILE
+# Workload inventory (id|name|platform|size) of the organisers' data. Their extended scenarios and the
+# synthetic overlay name their workload IDs, so both apply only to that inventory: in any other
+# dataset the same IDs mean different workloads.
+ORGANISER_INVENTORY_SHA256 = "e48ad72a56b6ddb30293403ae935c9696556827ac863a5cc1088ae6434b316d9"
+
+
+def inventory_hash(workloads: Iterable[Workload]) -> str:
+    rows = sorted(f"{w.workload_id}|{w.workload_name}|{w.platform}|{w.data_size_gb:g}" for w in workloads)
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
 class DatasetError(RuntimeError):
@@ -68,7 +80,7 @@ TARGET_TYPES = ("Disk", "Object Storage", "DR Storage", "Isolated Vault")
 SCENARIO_TYPES = (
     "RANSOMWARE", "DATACENTER_FAILURE", "STORAGE_FAILURE", "NETWORK_OUTAGE", "DATABASE_CORRUPTION",
     "ACCIDENTAL_DELETION", "OCP_VM_LOSS", "CAPACITY_SHORTAGE", "RACK_LOSS", "REGIONAL_OUTAGE",
-    "MASS_CONCURRENT_RECOVERY",
+    "MASS_CONCURRENT_RECOVERY", "IDENTITY_COMPROMISE",
 )
 _DATETIME_FIELDS = ("created_time", "start_time", "end_time", "incident_time", "compromise_start_time")
 MAX_REPORTED_ERRORS = 25
@@ -121,7 +133,7 @@ def _cell_errors(where: str, exc: ValidationError) -> List[str]:
 
 def _parse_csv(fname: str, text: str, errors: List[str]) -> list:
     model, key, needs_rows = TABLES[fname]
-    text = text.lstrip("﻿")
+    text = text.lstrip("\ufeff")
     if not text.strip():
         errors.append(f"{fname}: file is empty (no header row)")
         return []
@@ -158,7 +170,7 @@ def _parse_csv(fname: str, text: str, errors: List[str]) -> list:
 
 def _parse_scenarios(text: str, errors: List[str]) -> List[Scenario]:
     try:
-        items = json.loads(text.lstrip("﻿"))
+        items = json.loads(text.lstrip("\ufeff"))
     except json.JSONDecodeError as exc:
         errors.append(f"scenarios.json line {exc.lineno}, column {exc.colno}: invalid JSON ({exc.msg})")
         return []
@@ -195,6 +207,21 @@ def _parse_scenarios(text: str, errors: List[str]) -> List[Scenario]:
     return out
 
 
+def _parse_overlay(text: Optional[str], workloads: List[Workload], errors: List[str]) -> Optional[InfrastructureOverlay]:
+    """The dataset's own overlay if it ships one, else the built-in synthetic one for the organisers' inventory."""
+    if text is None:
+        if inventory_hash(workloads) != ORGANISER_INVENTORY_SHA256 or not BUILTIN_OVERLAY.is_file():
+            return None
+        text = BUILTIN_OVERLAY.read_text(encoding="utf-8")
+    try:
+        return InfrastructureOverlay.model_validate(json.loads(text.lstrip("\ufeff")))
+    except json.JSONDecodeError as exc:
+        errors.append(f"{OVERLAY_FILE} line {exc.lineno}, column {exc.colno}: invalid JSON ({exc.msg})")
+    except ValidationError as exc:
+        errors.extend(_cell_errors(OVERLAY_FILE, exc))
+    return None
+
+
 def parse_tables(raw: Dict[str, str]) -> Tuple[Dict[str, list], List[str]]:
     """Validate the seven files; return (models per file, warnings).
 
@@ -209,6 +236,7 @@ def parse_tables(raw: Dict[str, str]) -> Tuple[Dict[str, list], List[str]]:
     errors: List[str] = []
     tables = {f: _parse_csv(f, raw[f], errors) for f in TABLES}
     tables["scenarios.json"] = _parse_scenarios(raw["scenarios.json"], errors)
+    tables[OVERLAY_FILE] = _parse_overlay(raw.get(OVERLAY_FILE), tables["workloads.csv"], errors)
     if errors:
         more = f"\n... and {len(errors) - MAX_REPORTED_ERRORS} more" if len(errors) > MAX_REPORTED_ERRORS else ""
         raise DatasetError(f"{len(errors)} problem(s) in the dataset:\n" + "\n".join(errors[:MAX_REPORTED_ERRORS]) + more)
@@ -268,6 +296,15 @@ def _cross_check(t: Dict[str, list]) -> List[str]:
             deps.append(d)
     t["dependencies.csv"] = deps
 
+    ov = t.get(OVERLAY_FILE)
+    if ov is not None:
+        for w in sorted(set(ov.workloads) - wl):
+            warn.append(f"{OVERLAY_FILE}: workload {w} is not in workloads.csv; ignored")
+        for x in sorted((set(ov.target_compute) | set(ov.identity.repository_auth)) - tids):
+            warn.append(f"{OVERLAY_FILE}: target {x} is not in recovery_targets.csv; ignored")
+        for w in sorted(set(ov.identity.services) - wl):
+            warn.append(f"{OVERLAY_FILE}: identity service {w} is not in workloads.csv; ignored")
+
     regions = {x.region for x in targets}
     types = {x.target_type for x in targets}
     for s in t["scenarios.json"]:
@@ -306,6 +343,7 @@ class Dataset:
     dependencies: List[DependencyEdge]
     scenarios: Dict[str, Scenario]
     warnings: List[str] = field(default_factory=list)  # data-quality notes from parse_tables
+    overlay: Optional[InfrastructureOverlay] = None  # synthetic infrastructure, if any applies
     _points_by_workload: Dict[str, List[RecoveryPoint]] = field(default_factory=dict, repr=False, init=False)
     _fingerprint: Optional[str] = field(default=None, repr=False, init=False)
 
@@ -322,7 +360,7 @@ class Dataset:
         merged = dict(self.scenarios)
         merged.update({s.scenario_id: s for s in scenarios})
         return Dataset(self.workloads, self.policies, self.targets, self.jobs, self.recovery_points,
-                       self.dependencies, merged, self.warnings)
+                       self.dependencies, merged, self.warnings, self.overlay)
 
     def points_for(self, workload_id: str) -> List[RecoveryPoint]:
         """Recovery points of one workload, newest first."""
@@ -361,6 +399,7 @@ def build_dataset(raw: Dict[str, str]) -> Dataset:
         dependencies=t["dependencies.csv"],
         scenarios={s.scenario_id: s for s in t["scenarios.json"]},
         warnings=warnings,
+        overlay=t[OVERLAY_FILE],
     )
 
 
@@ -375,6 +414,7 @@ def dataset_from_bundle(bundle) -> Dataset:
         dependencies=list(bundle.dependencies),
         scenarios={s.scenario_id: s for s in bundle.scenarios},
         warnings=list(getattr(bundle, "warnings", ())),
+        overlay=getattr(bundle, "overlay", None),
     )
 
 
@@ -383,14 +423,14 @@ def _read_zip(path: Path) -> Dict[str, str]:
     with zipfile.ZipFile(path) as zf:
         for name in zf.namelist():
             base = name.rsplit("/", 1)[-1]
-            if base in DATA_FILES:
+            if base in DATA_FILES or base == OVERLAY_FILE:
                 raw[base] = zf.read(name).decode("utf-8-sig")
     return raw
 
 
 def _read_dir(path: Path) -> Dict[str, str]:
     raw: Dict[str, str] = {}
-    for base in DATA_FILES:
+    for base in DATA_FILES + (OVERLAY_FILE,):
         hits = sorted(path.rglob(base))
         if hits:
             raw[base] = hits[0].read_text(encoding="utf-8-sig")

@@ -19,6 +19,7 @@ import hashlib
 import json
 import random
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
@@ -42,7 +43,15 @@ from src.models import (
 
 from . import explain
 from .assumptions import DEFAULT_ASSUMPTIONS, Assumptions
-from .capacity import CapacityLedger, TargetChoice, TargetLoad, choose_target, find_bottleneck, recovery_volume_gb
+from .capacity import (
+    CapacityLedger,
+    TargetChoice,
+    TargetLoad,
+    choose_target,
+    find_bottleneck,
+    needs_clean_room,
+    recovery_volume_gb,
+)
 from .dataset import Dataset
 from .graph import (
     blocked_by_cycles,
@@ -54,19 +63,34 @@ from .graph import (
     wave_of,
 )
 from .rto_rpo import (
+    MEGABITS_PER_GB,
     RecoveryJob,
     RpoEstimate,
     ScheduledRecovery,
     estimate_rpo,
     exceed_target_probability,
     monte_carlo,
-    schedule,
+    restore_minutes,
+    run_schedule,
     structural_exposure_minutes,
     to_breakdown,
     verdict_for,
     worst,
 )
 from .reliability import score_simulation, score_workload
+from .extended import (
+    affected_by_components,
+    capacity_summary,
+    colocated_targets,
+    components_of,
+    granular_decision,
+    indirect_impacts,
+    needs_rebuild,
+    rebuild_minutes,
+    schedule_stats,
+    validation_checks,
+)
+from .identity import assess_identity
 from .trust import Selection, classify_workload_points, select_recovery_point, target_unavailable_reason
 from .validate import validate_simulation_result
 
@@ -83,6 +107,26 @@ class Conditions:
     added_edges: List[Tuple[str, str]] = field(default_factory=list)  # (prerequisite, dependent)
     removed_edges: List[Tuple[str, str]] = field(default_factory=list)
     available_tb: Dict[str, float] = field(default_factory=dict)
+    capacity_reduction_pct: Dict[str, float] = field(default_factory=dict)
+    slots: Dict[str, int] = field(default_factory=dict)
+    bandwidth: Dict[str, int] = field(default_factory=dict)
+    validation_fail: Set[str] = field(default_factory=set)
+    granular_unavailable: Set[str] = field(default_factory=set)
+    config_missing: Set[str] = field(default_factory=set)
+    image_missing: Set[str] = field(default_factory=set)
+    volume_unavailable: Set[str] = field(default_factory=set)
+    components_down: Set[str] = field(default_factory=set)
+    vault_down: bool = False
+    compromised: Set[str] = field(default_factory=set)
+
+
+_SET_FLAGS = {
+    "validation_fail": "validation_fail", "granular_unavailable": "granular_unavailable",
+    "config_missing": "config_missing", "image_missing": "image_missing", "volume_unavailable": "volume_unavailable",
+    "component_down": "components_down", "credential_compromised": "compromised",
+}
+_TARGET_NUMBER_FLAGS = {"capacity_reduction": ("capacity_reduction_pct", float), "slots": ("slots", int),
+                        "bandwidth": ("bandwidth", int)}
 
 
 def parse_conditions(flags: Sequence[str], dataset: Dataset) -> Conditions:
@@ -90,6 +134,9 @@ def parse_conditions(flags: Sequence[str], dataset: Dataset) -> Conditions:
     for raw in flags:
         key, _, value = raw.partition(":")
         key, value = key.strip().lower(), value.strip()
+        if key == "credential_vault_down":
+            c.vault_down = True
+            continue
         if not value:
             raise ValueError(f"Condition flag '{raw}' needs a value, e.g. target_down:<target_id>")
         if key == "target_down":
@@ -109,6 +156,18 @@ def parse_conditions(flags: Sequence[str], dataset: Dataset) -> Conditions:
             c.added_edges.append((prerequisite, dependent))
         elif key == "remove_dependency":
             c.removed_edges.append(parse_edge(value, dataset.dependencies))
+        elif key in _SET_FLAGS:
+            getattr(c, _SET_FLAGS[key]).add(value)
+        elif key in _TARGET_NUMBER_FLAGS:
+            name, kind = _TARGET_NUMBER_FLAGS[key]
+            tid, _, amount = value.partition("=")
+            try:
+                number = kind(amount)
+            except ValueError:
+                raise ValueError(f"{key} needs '<target_id>=<number>'") from None
+            if number < 0 or (key == "capacity_reduction" and number > 100):
+                raise ValueError(f"{key} value out of range: {amount}")
+            getattr(c, name)[tid.strip()] = number
         elif key == "available_tb":
             tid, _, amount = value.partition("=")
             try:
@@ -162,6 +221,12 @@ class WorkloadOutcome:
     trace: List[str]
     assumptions: Assumptions = DEFAULT_ASSUMPTIONS
     scenario: Optional[Scenario] = None
+    restore_mode: Optional[str] = None
+    restore_mode_reason: Optional[str] = None
+    full_restore_extra_minutes: Optional[float] = None
+    validation_result: Optional[str] = None
+    validation_checks: List[Dict[str, str]] = field(default_factory=list)
+    infrastructure: Dict[str, object] = field(default_factory=dict)
 
     def to_plan(self) -> WorkloadRecoveryPlan:
         sel = self.selection.selected
@@ -235,6 +300,13 @@ class WorkloadOutcome:
             rejected_points=rejected_points,
             target_checks=target_checks,
             corrective_actions=list(self.actions),
+            restore_mode=self.restore_mode,
+            restore_mode_reason=self.restore_mode_reason,
+            full_restore_extra_minutes=self.full_restore_extra_minutes,
+            deleted_objects=list(self.scenario.deleted_objects) if self.scenario else [],
+            validation_result=self.validation_result,
+            validation_checks=list(self.validation_checks),
+            infrastructure=dict(self.infrastructure),
         )
         if breakdown is not None:
             kwargs["rto_breakdown"] = breakdown
@@ -261,6 +333,13 @@ class EngineRun:
     indirectly_affected_count: int = 0
     validation_warnings: List[str] = field(default_factory=list)
     data_warnings: List[str] = field(default_factory=list)
+    incident_details: Dict[str, object] = field(default_factory=dict)
+    capacity_summary: Dict[str, object] = field(default_factory=dict)
+    schedule_stats: Dict[str, object] = field(default_factory=dict)
+    infrastructure_assessment: Dict[str, object] = field(default_factory=dict)
+    identity_assessment: Dict[str, object] = field(default_factory=dict)
+    indirect_impacts: List[Dict[str, object]] = field(default_factory=list)
+    placement_order: List[str] = field(default_factory=list)  # priority order targets were handed out in
 
     @property
     def simulation_id(self) -> str:
@@ -357,6 +436,12 @@ class EngineRun:
             plausibility_passed=len(self.validation_warnings) == 0,
             validation_warnings=list(self.validation_warnings),
             data_warnings=list(self.data_warnings),
+            incident_details=dict(self.incident_details),
+            capacity_summary=dict(self.capacity_summary),
+            schedule_stats=dict(self.schedule_stats),
+            infrastructure_assessment=dict(self.infrastructure_assessment),
+            identity_assessment=dict(self.identity_assessment),
+            indirect_impacts=list(self.indirect_impacts),
             simulation_only=True,
         )
         return res
@@ -490,13 +575,33 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
                 a = a.with_overrides(clean_room_scenario_types=())
         if scn_updates:
             scenario = scenario.model_copy(update=scn_updates)
+    cond = parse_conditions(request.condition_flags, dataset)
+    overlay = dataset.overlay
+    failed = set(scenario.failed_components) | cond.components_down
+    all_targets = {**dataset.targets, **{t.target_id: t for t in scenario.additional_targets}}
+    identity = assess_identity(scenario, overlay, dataset.dependencies, set(dataset.workloads), set(all_targets),
+                               cond.vault_down, sorted(cond.compromised))
+    by_component = affected_by_components(overlay, failed, dataset.workloads)
     run_ids = list(request.workload_ids or (list(scenario.affected_workloads) + extra_ids))
+    if not request.workload_ids:  # a failed host, rack or identity service takes its workloads with it
+        run_ids += sorted({w for ws in by_component.values() for w in ws} | set(identity.restore_ids) - set(run_ids))
+    colocated = colocated_targets(overlay, failed, all_targets)
+    scn_extra: Dict[str, object] = {}
+    if colocated:
+        scn_extra["unavailable_targets"] = sorted(set(scenario.unavailable_targets) | set(colocated))
+    for name, extra in (("granular_unavailable", cond.granular_unavailable), ("config_missing", cond.config_missing),
+                        ("image_missing", cond.image_missing), ("volume_unavailable", cond.volume_unavailable),
+                        ("validation_failures", cond.validation_fail)):
+        if extra:
+            scn_extra[name] = sorted(set(getattr(scenario, name)) | extra)
+    if scn_extra:
+        scenario = scenario.model_copy(update=scn_extra)
     if not run_ids:
         raise ValueError(f"Scenario '{scenario.scenario_id}' has no affected workloads to recover")
     unknown = [w for w in run_ids if w not in dataset.workloads]
     if unknown:
         raise ValueError(f"Unknown workload(s): {unknown}")
-    if request.target_id and request.target_id not in dataset.targets:
+    if request.target_id and request.target_id not in all_targets:
         raise ValueError(f"Unknown target '{request.target_id}'")
     if isinstance(request, WhatIfRequest):
         bad_prio = sorted(w for w in request.priority_overrides if w not in dataset.workloads)
@@ -506,14 +611,23 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         if bad_tgt:
             raise ValueError(f"Unknown target(s) in unavailable_targets_override: {bad_tgt}")
 
-    cond = parse_conditions(request.condition_flags, dataset)
     removed = list(cond.removed_edges)
     if isinstance(request, WhatIfRequest) and request.break_cycle_edge:
         removed.append(parse_edge(request.break_cycle_edge, dataset.dependencies))
-    targets = apply_target_overrides(dataset.targets, request)
+    targets = apply_target_overrides(all_targets, request)
     for tid, tb in scenario.target_capacity_overrides_tb.items():
         if tid in targets:
             targets[tid] = targets[tid].model_copy(update={"available_tb": tb})
+    for source, field_name, convert in (
+        ({**scenario.target_capacity_reduction_pct, **cond.capacity_reduction_pct}, "available_tb",
+         lambda t, pct: round(t.available_tb * (1 - pct / 100.0), 4)),
+        ({**scenario.target_slot_overrides, **cond.slots}, "concurrent_recoveries", lambda t, n: int(n)),
+        ({**scenario.target_bandwidth_overrides_mbps, **cond.bandwidth}, "bandwidth_mbps", lambda t, n: int(n)),
+    ):
+        for tid, value in source.items():
+            if tid not in targets:
+                raise ValueError(f"Unknown target '{tid}' in a capacity, slot or bandwidth override")
+            targets[tid] = targets[tid].model_copy(update={field_name: convert(targets[tid], value)})
     for tid, tb in cond.available_tb.items():
         if tid not in targets:
             raise ValueError(f"Unknown target '{tid}' in available_tb flag")
@@ -531,7 +645,10 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
     waves = recovery_waves(graph)
     wave_map = wave_of(waves)
 
-    # 1. trust + selection
+    # 1. trust + selection. A target the scenario adds (a synthetic clean room) holds no backups,
+    # so it is never a copy location, only a destination.
+    added = {t.target_id for t in scenario.additional_targets}
+    copy_targets = {tid: t for tid, t in targets.items() if tid not in added}
     selections: Dict[str, Selection] = {}
     for wid in run_ids:
         points = [
@@ -539,8 +656,8 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             for p in dataset.points_for(wid)
         ]
         decisions = classify_workload_points(
-            points, dataset.jobs, dataset.policies.get(wid), scenario, targets, a,
-            cond.down_targets, cond.down_regions, cond.excluded_points,
+            points, dataset.jobs, dataset.policies.get(wid), scenario, copy_targets, a,
+            cond.down_targets | set(identity.inaccessible_repositories), cond.down_regions, cond.excluded_points,
         )
         selections[wid] = select_recovery_point(wid, decisions, scenario)
 
@@ -553,9 +670,17 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
                                   set(scenario.unavailable_regions) | set(cond.down_regions))
         for t in targets.values() if t.target_type == req_type
     ] if req_type else []
+    rebuild = {w: needs_rebuild(overlay, w, scenario, failed, a) for w in run_ids}
     for wid in run_ids:
         sel = selections[wid]
-        if sel.blocker == "NO_AVAILABLE_COPY" and req_type and all(dest_down):
+        ov_w = overlay.workloads.get(wid) if overlay else None
+        if identity.blocker:
+            blockers[wid] = (identity.blocker, identity.blocker_detail or "")
+        elif wid in scenario.config_missing or (rebuild[wid] and ov_w is not None and not ov_w.config_backup):
+            blockers[wid] = ("INFRA_CONFIG_MISSING", "its VM or cluster definition is not backed up, so the infrastructure can't be recreated")
+        elif wid in scenario.image_missing or (rebuild[wid] and ov_w is not None and ov_w.image_available is False):
+            blockers[wid] = ("IMAGE_UNAVAILABLE", "its container image can't be pulled, so the application can't be redeployed")
+        elif sel.blocker == "NO_AVAILABLE_COPY" and req_type and all(dest_down):
             why = f"every {req_type} target is unavailable: " + "; ".join(dest_down) if dest_down else f"no target has type {req_type}"
             blockers[wid] = ("NO_ELIGIBLE_TARGET", why)
         elif sel.blocker:
@@ -585,20 +710,26 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             return (wave_map.get(wid, 0), w.data_size_gb, custom, wid)
         return (wave_map.get(wid, 0), custom, w.rto_minutes, wid)
 
-    ledger = CapacityLedger(targets)
+    ledger = CapacityLedger(targets, overlay.target_compute if (overlay and scenario.assess_compute) else None)
     choices: Dict[str, TargetChoice] = {}
+    volumes: Dict[str, float] = {}
     jobs: List[RecoveryJob] = []
-    for wid in sorted(run_ids, key=priority):
+    placement_order = sorted(run_ids, key=priority)
+    for wid in placement_order:
         if wid in blockers:
             continue
         sel = selections[wid]
+        ov_w = overlay.workloads.get(wid) if overlay else None
+        demand = (ov_w.cpu, ov_w.memory_gb) if (ledger.compute_total and ov_w is not None) else None
+        volumes[wid] = recovery_volume_gb(workloads[wid], sel.selected.point, a, scenario)
         choice = choose_target(workloads[wid], sel.selected, targets, scenario, ledger, a,
-                               cond.down_targets, cond.down_regions, request.target_id)
+                               cond.down_targets, cond.down_regions, request.target_id, demand)
         choices[wid] = choice
         if choice.blocker:
             blockers[wid] = (choice.blocker, choice.blocker_detail or "")
             continue
         dest, src = choice.target, choice.source
+        provision, startup = rebuild_minutes(workloads[wid].platform, a) if rebuild[wid] else (0.0, 0.0)
         jobs.append(RecoveryJob(
             workload_id=wid,
             target_id=dest.target_id,
@@ -610,10 +741,18 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             volume_gb=recovery_volume_gb(workloads[wid], sel.selected.point, a, scenario),
             priority=priority(wid),
             tier=workloads[wid].criticality,
+            source_target_id=src.target_id,
+            cross_region=targets[src.target_id].region != dest.region,
+            provision=provision,
+            startup=startup,
         ))
 
     # 4. schedule
-    scheduled, dep_blocked = schedule(jobs, graph, a, blocked=set(blockers))
+    started = time.perf_counter()
+    scheduled, dep_blocked, sched_stats = run_schedule(
+        jobs, graph, a, blocked=set(blockers), wan_mbps=scenario.cross_region_bandwidth_mbps, policy=sched_policy,
+        min_streams=a.fair_share_min_streams)
+    scheduler_ms = (time.perf_counter() - started) * 1000.0
     for wid in sorted(dep_blocked):
         if wid not in blockers:
             bad = [p for p in graph.predecessors(wid) if p in blockers or p in dep_blocked]
@@ -638,6 +777,19 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             rto_verdict = Verdict.BLOCKED
         blocker, detail = blockers.get(wid, (None, None))
         verdict = Verdict.BLOCKED if blocker else worst([rpo.verdict, rto_verdict])
+        identity_dependent = bool(identity.services) and bool(nx.ancestors(estate, wid) & set(identity.services)) \
+            if identity.active and wid in estate else False
+        validation, checks = validation_checks(wid, blocker is not None, scenario, overlay, set(), set(),
+                                               identity_dependent, needs_clean_room(scenario, a))
+        if validation == "FAILED":
+            verdict = Verdict.FAILED  # a restore that fails validation is never a success
+        mode, mode_reason = granular_decision(w, scenario, a)
+        full_extra = None
+        if mode == "full" and sch is not None and sch.effective_mbps > 0 and scenario.granular_volume_fraction is not None:
+            full = w.data_size_gb
+            part = full * scenario.granular_volume_fraction
+            full_extra = round((full - part) * MEGABITS_PER_GB / (sch.effective_mbps * 60.0)
+                               + restore_minutes(full, w.platform, a) - restore_minutes(part, w.platform, a), 1)
 
         policy = dataset.policies.get(wid)
         exposure = structural_exposure_minutes(policy.interval_hours) if policy else None
@@ -661,6 +813,19 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         )
         if blocker == "CIRCULAR_DEPENDENCY":
             actions.append(f"{wid}: break the cycle {detail} (for example a break-glass identity account), then re-run.")
+        if validation == "FAILED":
+            bad = ", ".join(c["check"] for c in checks if c["result"] == "FAILED")
+            actions.append(f"{wid}: restored copy failed validation ({bad}); restore the next older trusted point or repair, then re-validate.")
+        if mode == "full" and sel.selected is not None:
+            actions.append(f"{wid}: a full restore rolls the whole workload back to {sel.selected.recoverable_time:%Y-%m-%d %H:%M} UTC; "
+                           f"export or replay changes written since then so valid data is not silently discarded"
+                           + (f" (granular restore would save {explain.fmt_minutes(full_extra)})." if full_extra else "."))
+        if blocker == "INFRA_CONFIG_MISSING":
+            actions.append(f"{wid}: back up the VM template / cluster manifests so the infrastructure can be recreated.")
+        if blocker == "IMAGE_UNAVAILABLE":
+            actions.append(f"{wid}: mirror the container image to a registry reachable from the recovery site.")
+        if blocker in ("NO_TRUSTED_RECOVERY_CREDENTIAL", "NO_APPROVAL_PATH"):
+            actions.append(f"{wid}: provision an approved break-glass recovery credential held outside the primary vault.")
 
         impact = explain.rto_miss_impact(w, sch.components.total if sch else None, verdict if blocker else rto_verdict,
                                          dependents(estate, wid), dataset.workloads)
@@ -679,6 +844,10 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             )
         if impact:
             parts.append(impact)
+        if mode:
+            parts.append(f"Restore mode: {mode} ({mode_reason}).")
+        if validation == "FAILED":
+            parts.append("Validation FAILED: " + "; ".join(c["detail"] for c in checks if c["result"] == "FAILED") + ".")
 
         trace = list(sel.trace)
         if choice:
@@ -695,12 +864,22 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         )
         if blocker:
             trace.append(f"BLOCKED {blocker}: {detail}")
-        trace.append(f"VERDICT {verdict.value} (worst of RPO {rpo.verdict.value} and RTO {rto_verdict.value})"
-                     if not blocker else f"VERDICT {verdict.value}")
+        for c in checks:
+            trace.append(f"VALIDATE {c['check']}: {c['result']} ({c['detail']})")
+        if validation == "FAILED" and not blocker:
+            trace.append("VERDICT Failed (post-restore validation failed)")
+        else:
+            trace.append(f"VERDICT {verdict.value} (worst of RPO {rpo.verdict.value} and RTO {rto_verdict.value})"
+                         if not blocker else f"VERDICT {verdict.value}")
+        infra = components_of(overlay, wid)
+        if rebuild[wid] and sch is not None:
+            infra = {**infra, "rebuilt": True, "provision_minutes": sch.components.provision,
+                     "startup_minutes": sch.components.startup}
 
         outcomes[wid] = WorkloadOutcome(
             w, wave_map.get(wid, 0), sel, choice, sch, rpo, rpo.verdict, rto_verdict, verdict, p50, p90, exceed_prob,
             blocker, detail, exposure, flagged, bottleneck, " ".join(parts), impact, actions, trace, a, scenario,
+            mode, mode_reason, full_extra, validation, checks, infra,
         )
 
     # 6. run-level views
@@ -784,6 +963,60 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         random_seed=request.seed,
         indirectly_affected_count=indirectly_affected_count,
     )
+    decisions_all = [d for wid in run_ids for d in selections[wid].decisions]
+    window = scenario.compromise_start_time
+    run.incident_details = {
+        "scenario_type": scenario.scenario_type,
+        "incident_time": scenario.incident_time.isoformat(),
+        "compromise_start_time": window.isoformat() if window else None,
+        "deleted_objects": list(scenario.deleted_objects),
+        "failed_components": sorted(failed),
+        "identity_failures": list(identity.failures),
+        "unavailable_regions": sorted(set(scenario.unavailable_regions) | cond.down_regions),
+        "unavailable_targets": sorted(set(scenario.unavailable_targets) | cond.down_targets),
+        "required_target_type": scenario.required_target_type,
+        "synthetic_targets": [t.target_id for t in scenario.additional_targets],
+        "synthetic_workloads": len(extra_ids),
+        "condition_flags": list(request.condition_flags),
+        "recovery_points": {
+            "evaluated": len(decisions_all),
+            "trusted": sum(1 for d in decisions_all if d.state == TrustState.TRUSTED),
+            "inside_compromise_window": sum(1 for d in decisions_all if window and d.point.created_time >= window),
+            "untrusted_or_unusable": sum(1 for d in decisions_all if not d.usable),
+        },
+    }
+    compute_note = None
+    if ledger.compute_total:
+        compute_note = {"assessed": True, "source": overlay.source if overlay else None,
+                        "per_target": {t: {"cpu_total": c[0], "memory_gb_total": c[1],
+                                           "cpu_free": round(ledger.free_compute(t)[0], 1),
+                                           "memory_gb_free": round(ledger.free_compute(t)[1], 1)}
+                                       for t, c in sorted(ledger.compute_total.items())}}
+    elif scenario.assess_compute:
+        compute_note = {"assessed": False, "note": "compute feasibility can't be assessed: the dataset has no CPU/memory data"}
+    run.capacity_summary = capacity_summary(choices, blockers, volumes, targets, a, compute_note)
+    run.schedule_stats = schedule_stats(outcomes, volumes, sched_stats, len(dataset.workloads), len(run_ids),
+                                        scheduler_ms, sched_policy, a, summary)
+    if failed or scenario.scenario_type in a.rebuild_scenario_types or scenario.config_missing or scenario.image_missing \
+            or scenario.volume_unavailable:
+        run.infrastructure_assessment = {
+            "overlay": overlay.source if overlay else "none: placement taken from the scenario's own lists",
+            "failed_components": sorted(failed),
+            "affected_by_component": by_component,
+            "co_located_repositories_unavailable": colocated,
+            "rebuilt_workloads": {w: {"provision_minutes": o.scheduled.components.provision,
+                                      "startup_minutes": o.scheduled.components.startup}
+                                  for w, o in outcomes.items() if rebuild[w] and o.scheduled},
+            "missing_configs": sorted(scenario.config_missing),
+            "missing_images": sorted(scenario.image_missing),
+            "unavailable_volumes": sorted(scenario.volume_unavailable),
+            "eligible_targets": {w: [c.target_id for c in ch.checks if c.eligible] for w, ch in choices.items()},
+            "incompatible_targets": {w: {c.target_id: "; ".join(c.reasons) for c in ch.checks if "INCOMPATIBLE" in c.codes}
+                                     for w, ch in choices.items() if any("INCOMPATIBLE" in c.codes for c in ch.checks)},
+        }
+    run.identity_assessment = identity.as_dict()
+    run.placement_order = placement_order
+    run.indirect_impacts = indirect_impacts(estate, run_ids, outcomes, dataset.workloads, a)
     run.validation_warnings = validate_simulation_result(
         run.to_result(),
         capacity_by_target_gb={tid: t.available_tb * 1000.0 for tid, t in targets.items()},

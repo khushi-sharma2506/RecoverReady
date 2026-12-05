@@ -74,7 +74,7 @@ export const api = {
   health: (o) => request("GET", "/health", o),
   roles: (o) => request("GET", "roles", o),
   workloads: (o) => request("GET", "workloads", o),
-  scenarios: (o) => request("GET", "scenarios", o),
+  scenarios: (o) => request("GET", "scenarios?include_extended=true", o),  // the server only adds packs that fit the loaded data
   targets: (o) => request("GET", "targets", o),
   dependencies: (o) => request("GET", "dependencies", o),
   recoveryPoints: (wl, scenarioId, o) =>

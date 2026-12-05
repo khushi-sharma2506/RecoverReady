@@ -3,7 +3,7 @@ import {
   h, s, mount, card, badge, verdictBadge, trustBadge, callout, openDrawer, dataTable, chartTableToggle,
   fmtMinutes, fmtInt, fmt1, fmtGB, fmtDate, deviation, VERDICT_TONE, toneIcon, humanBlocker,
 } from "../dom.js";
-import { objectiveChart, timelineChart, componentBar, verdictDistribution, utilisationList, metricValues, COMPONENTS } from "../charts.js";
+import { objectiveChart, timelineChart, componentBar, verdictDistribution, utilisationList, metricValues, componentsFor } from "../charts.js";
 
 const VERDICT_RANK = { Blocked: 3, Failed: 2, "At risk": 1, Met: 0 };
 
@@ -84,6 +84,7 @@ export function openPlanDrawer(p, result) {
         h("dt", { text: "Transfer volume" }), h("dd", { text: fmtGB(p.transfer_volume_gb) }),
         h("dt", { text: "Capacity needed" }), h("dd", { text: fmtGB(p.required_capacity_gb) }),
         h("dt", { text: "Slowest stage" }), h("dd", { text: p.bottleneck || "—" }))),
+    restoreSection(p),
     p.corrective_actions?.length ? h("section", null, h("h3", { text: "What would fix it" }), h("ol.list-actions", null, p.corrective_actions.map((a) => h("li", { text: a })))) : null,
     p.rejected_points?.length ? h("section", null, h("h3", { text: "Newer recovery points that were skipped" }),
       dataTable([
@@ -104,6 +105,58 @@ export function openPlanDrawer(p, result) {
     h("p.small.muted", { text: `Simulation ${result.simulation_id} · inputs ${String(result.inputs_hash || "").slice(0, 12)} · modelled estimate on synthetic data` }),
   ];
   openDrawer(`${p.workload_id} · ${p.workload_name}`, ...body);
+}
+
+/* ---------- extended scenarios: restore mode, validation, infrastructure ---------- */
+
+const RESULT_TONE = { PASSED: "good", FAILED: "critical", NOT_RUN: "neutral" };
+
+function restoreSection(p) {
+  const infra = p.infrastructure || {};
+  const checks = p.validation_checks || [];
+  if (!p.restore_mode && !checks.length && !Object.keys(infra).length) return null;
+  return h("section", null, h("h3", { text: "Restore and validation" }),
+    h("dl.kv", null,
+      p.deleted_objects?.length ? [h("dt", { text: "Deleted" }), h("dd", { text: p.deleted_objects.join("; ") })] : null,
+      p.restore_mode ? [h("dt", { text: "Restore mode" }), h("dd", { text: `${p.restore_mode}: ${p.restore_mode_reason || ""}` })] : null,
+      p.full_restore_extra_minutes ? [h("dt", { text: "Cost of a full restore" }), h("dd", { text: `+${fmtMinutes(p.full_restore_extra_minutes)}` })] : null,
+      p.validation_result ? [h("dt", { text: "Validation" }), h("dd", null, badge(p.validation_result, RESULT_TONE[p.validation_result] || "neutral"))] : null,
+      infra.host ? [h("dt", { text: "Runs on" }), h("dd", { text: [infra.host, infra.cluster, ...(infra.racks || [])].filter(Boolean).join(" · ") })] : null,
+      infra.rebuilt ? [h("dt", { text: "Rebuild" }), h("dd", { text: `provision ${fmtMinutes(infra.provision_minutes)}, start-up ${fmtMinutes(infra.startup_minutes)}` })] : null),
+    checks.length ? dataTable([
+      { label: "Check", value: (c) => c.check.replace(/_/g, " ") },
+      { label: "Result", value: (c) => badge(c.result, RESULT_TONE[c.result] || "neutral") },
+      { label: "Detail", value: (c) => c.detail },
+    ], checks) : null);
+}
+
+function kvList(obj) {
+  return h("dl.kv", null, Object.entries(obj)
+    .filter(([, v]) => v != null && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length))
+    .flatMap(([k, v]) => [h("dt", { text: k.replace(/_/g, " ") }),
+      h("dd", { class: typeof v === "object" ? "mono small" : null, text: typeof v === "object" ? JSON.stringify(v) : String(v) })]));
+}
+
+function extendedCard(result) {
+  const blocks = [
+    ["Incident", result.incident_details],
+    ["Infrastructure", result.infrastructure_assessment],
+    ["Identity and credentials", result.identity_assessment],
+    ["Capacity", result.capacity_summary],
+    ["Scheduling", result.schedule_stats],
+  ].filter(([, v]) => v && Object.keys(v).length);
+  const impacts = result.indirect_impacts || [];
+  if (!blocks.length && !impacts.length) return null;
+  return card("Extended assessment", "Incident inputs, infrastructure, identity, capacity and scheduling details behind these results.",
+    h("div.stack", null,
+      blocks.map(([title, v]) => h("details", null, h("summary", { style: { cursor: "pointer", "font-weight": "700" }, text: title }), kvList(v))),
+      impacts.length ? h("details", null, h("summary", { style: { cursor: "pointer", "font-weight": "700" }, text: `Indirectly impacted workloads (${impacts.length})` }),
+        dataTable([
+          { label: "Workload", value: (i) => i.workload_id },
+          { label: "Waits for", value: (i) => i.waits_for.join(", ") },
+          { label: "Status", value: (i) => i.status },
+          { label: "Available at", num: true, value: (i) => (i.available_at_minutes == null ? "—" : fmtMinutes(i.available_at_minutes)) },
+        ], impacts)) : null));
 }
 
 /* ---------- the results view ---------- */
@@ -196,7 +249,7 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
   const tlTable = () => dataTable([
     { label: "Workload", value: (p) => p.workload_id },
     { label: "Wave", num: true, value: (p) => p.wave },
-    ...COMPONENTS.map((c) => ({ label: c.label, num: true, value: (p) => (p.verdict === "Blocked" ? "—" : fmtMinutes(p.rto_breakdown[c.key])) })),
+    ...componentsFor(plans).map((c) => ({ label: c.label, num: true, value: (p) => (p.verdict === "Blocked" ? "—" : fmtMinutes(p.rto_breakdown[c.key])) })),
     { label: "Online at", num: true, value: (p) => fmtMinutes(p.online_minutes) },
     { label: "RTO objective", num: true, value: (p) => fmtMinutes(p.rto_objective_minutes) },
   ], plans, { onRowClick: onSelect, caption: "Recovery timeline" });
@@ -256,7 +309,7 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
     actions.length ? h("ol.list-actions", null, actions.map((a) => h("li", { text: a }))) : h("p.muted", { text: "No corrective action needed." })));
 
   const assumptions = h("details.card", null,
-    h("summary", { style: { cursor: "pointer", "font-weight": "700" }, text: "Assumptions used (A0–A18)" }),
+    h("summary", { style: { cursor: "pointer", "font-weight": "700" }, text: "Assumptions used (A0–A23)" }),
     h("p.small.muted", { style: { margin: "8px 0 12px" }, text: "Every modelled number traces back to these documented defaults or to measured backup history." }),
     h("dl.kv", null, Object.entries(result.assumptions || {}).flatMap(([k, v]) => [h("dt", { class: "mono", text: k }), h("dd", { class: "mono", text: typeof v === "object" ? JSON.stringify(v) : String(v) })])));
 
@@ -268,6 +321,7 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
     compact ? null : timeline,
     compact ? null : lower,
     compact ? null : fixes,
+    compact ? null : extendedCard(result),
     compact ? null : assumptions);
 }
 

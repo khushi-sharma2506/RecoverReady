@@ -3,13 +3,20 @@
 import { h, s, mount, withTooltip, fmtMinutes, fmtInt, fmt1, fmtGB, deviation, TONE_COLOR, VERDICT_TONE, TRUST_TONE, toneIcon, humanBlocker } from "./dom.js";
 
 export const COMPONENTS = [
+  { key: "provision_minutes", label: "Provision", color: "var(--s7)", optional: true },
   { key: "queue_minutes", label: "Queue", color: "var(--s1)" },
   { key: "retrieve_minutes", label: "Retrieve", color: "var(--s2)" },
   { key: "transfer_minutes", label: "Transfer", color: "var(--s3)" },
   { key: "restore_minutes", label: "Restore", color: "var(--s4)" },
   { key: "dependency_wait_minutes", label: "Dependency wait", color: "var(--s5)" },
+  { key: "startup_minutes", label: "Start-up", color: "var(--s8)", optional: true },
   { key: "validate_minutes", label: "Validate", color: "var(--s6)" },
 ];
+
+/** Stages worth showing for these plans: optional ones only when some plan uses them. */
+export function componentsFor(plans) {
+  return COMPONENTS.filter((c) => !c.optional || plans.some((p) => p.rto_breakdown?.[c.key]));
+}
 
 /* ---------- plumbing ---------- */
 
@@ -196,6 +203,7 @@ export function objectiveChart(plans, metric, { onSelect, estimateLabel, objecti
 
 export function timelineChart(plans, { onSelect } = {}) {
   const sorted = [...plans].sort((a, b) => (a.wave ?? 99) - (b.wave ?? 99) || (a.restore_start_minutes ?? 1e9) - (b.restore_start_minutes ?? 1e9));
+  const comps = componentsFor(plans);
   const rowH = 26;
   return responsive((width) => {
     const cols = layoutCols(width);
@@ -231,7 +239,7 @@ export function timelineChart(plans, { onSelect } = {}) {
         rows.push({ label: "Status", value: "Blocked" }, { label: "Reason", value: p.blocker ? humanBlocker(p.blocker) : "No usable recovery point or target" });
       } else {
         let t = 0;
-        for (const c of COMPONENTS) {
+        for (const c of comps) {
           const dur = b[c.key] || 0;
           if (dur > 0) {
             const a = x(t), wpx = Math.max(x(t + dur) - a - 2, 1.5);
@@ -251,7 +259,7 @@ export function timelineChart(plans, { onSelect } = {}) {
       y += rowH;
     }
     return h("div", null,
-      legend([...COMPONENTS.map((c) => ({ color: c.color, label: c.label })), { kind: "tk", label: "RTO objective" }]),
+      legend([...comps.map((c) => ({ color: c.color, label: c.label })), { kind: "tk", label: "RTO objective" }]),
       svg,
       h("p.small.muted", { text: "Minutes from the incident. Data restores share target bandwidth; going online waits for every prerequisite." }));
   });
@@ -262,15 +270,16 @@ export function timelineChart(plans, { onSelect } = {}) {
 export function componentBar(breakdown) {
   const total = COMPONENTS.reduce((acc, c) => acc + (breakdown?.[c.key] || 0), 0);
   if (!total) return h("p.muted", { text: "No timing: this workload is blocked." });
+  const comps = componentsFor([{ rto_breakdown: breakdown }]);
   const bar = h("div.segbar", { role: "img", "aria-label": "RTO component breakdown" });
-  for (const c of COMPONENTS) {
+  for (const c of comps) {
     const v = breakdown[c.key] || 0;
     if (v <= 0) continue;
     const seg = h("div", { style: { background: c.color, flex: `${v} 1 0` } });
     withTooltip(seg, c.label, [{ label: "Minutes", value: fmtMinutes(v) }, { label: "Share", value: `${fmtInt((v / total) * 100)}%` }]);
     bar.append(seg);
   }
-  return h("div", null, legend(COMPONENTS.map((c) => ({ color: c.color, label: `${c.label} ${fmtMinutes(breakdown[c.key] || 0)}` }))), bar);
+  return h("div", null, legend(comps.map((c) => ({ color: c.color, label: `${c.label} ${fmtMinutes(breakdown[c.key] || 0)}` }))), bar);
 }
 
 /* ---------- 4. verdict distribution (status colours + icons + labels) ---------- */

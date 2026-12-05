@@ -60,6 +60,9 @@
   --s4: #f2a600;
   --s5: #ee7fac;
   --s6: #008a17;
+  /* extended stages, only shown when a scenario rebuilds infrastructure: provision, application start-up */
+  --s7: #7a5af5;
+  --s8: #5b6b7a;
   /* shape */
   --radius: 6px;
   --radius-sm: 4px;

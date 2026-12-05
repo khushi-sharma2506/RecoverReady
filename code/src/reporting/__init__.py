@@ -217,6 +217,7 @@ def generate_simulation_reports(
             "unavailable_regions": scn.get("unavailable_regions", []),
             "unavailable_targets": scn.get("unavailable_targets", []),
             "required_target_type": scn.get("required_target_type"),
+            "incident_details": res.get("incident_details", {}),
         },
         "3_incident_impact": {
             "affected_workloads": scn.get("affected_workloads", []),
@@ -224,6 +225,9 @@ def generate_simulation_reports(
             "failed_workloads": [p["workload_id"] for p in plans if p.get("verdict") == "Failed"],
             "at_risk_workloads": [p["workload_id"] for p in plans if p.get("verdict") == "At risk"],
             "met_workloads": [p["workload_id"] for p in plans if p.get("verdict") == "Met"],
+            "indirect_impacts": res.get("indirect_impacts", []),
+            "infrastructure_assessment": res.get("infrastructure_assessment", {}),
+            "identity_assessment": res.get("identity_assessment", {}),
         },
         "4_affected_workloads": [
             {
@@ -251,6 +255,11 @@ def generate_simulation_reports(
                 "selected_recovery_point_id": p.get("selected_recovery_point_id"),
                 "selected_recovery_point_time": p.get("selected_recovery_point_time"),
                 "blocker": p.get("blocker"),
+                "restore_mode": p.get("restore_mode"),
+                "restore_mode_reason": p.get("restore_mode_reason"),
+                "full_restore_extra_minutes": p.get("full_restore_extra_minutes"),
+                "validation_result": p.get("validation_result"),
+                "validation_checks": p.get("validation_checks", []),
             }
             for p in plans
         ],
@@ -279,6 +288,8 @@ def generate_simulation_reports(
                 {"workload_id": p["workload_id"], "bottleneck": p.get("bottleneck")}
                 for p in plans
             ],
+            "capacity_summary": res.get("capacity_summary", {}),
+            "schedule_stats": res.get("schedule_stats", {}),
         },
         "13_what_if_recommendations": {
             "corrective_actions": res.get("corrective_actions", []),
@@ -327,6 +338,14 @@ def generate_simulation_reports(
             f"{rto_tot} / {p.get('rto_objective_minutes') if p.get('rto_objective_minutes') is not None else 'N/A'} | "
             f"{(p.get('reliability_score') or {}).get('value', 'N/A')}/100 | **{p['verdict']}** |"
         )
+    extended = {k: res.get(k) for k in ("incident_details", "infrastructure_assessment", "identity_assessment",
+                                         "capacity_summary", "schedule_stats", "indirect_impacts") if res.get(k)}
+    modes = [f"- **{p['workload_id']}**: restore {p.get('restore_mode') or 'full workload'}"
+             + (f" ({p.get('restore_mode_reason')})" if p.get("restore_mode_reason") else "")
+             + f"; validation {p.get('validation_result') or 'n/a'}" for p in plans]
+    md_lines.extend(["", "### Restore mode and validation", *modes])
+    if extended:
+        md_lines.extend(["", "### Extended assessment", "```json", json.dumps(extended, indent=2, default=str), "```"])
     md_lines.extend(
         [
             "",
@@ -386,6 +405,7 @@ def generate_simulation_reports(
         f"<td>{html.escape(str(p.get('rpo_estimated_minutes') or 'N/A'))} / {html.escape(str(p.get('rpo_objective_minutes') or 'N/A'))}</td>"
         f"<td>{html.escape(str(p.get('rto_breakdown', {}).get('total_minutes', 0.0)))} / {html.escape(str(p.get('rto_objective_minutes') or 'N/A'))}</td>"
         f"<td>{html.escape(str((p.get('reliability_score') or {}).get('value', 'N/A')))}/100</td>"
+        f"<td>{html.escape(str(p.get('validation_result') or 'n/a'))}</td>"
         f"<td><strong>{html.escape(p['verdict'])}</strong></td>"
         "</tr>"
         for p in plans
@@ -407,6 +427,7 @@ def generate_simulation_reports(
         f"<h2>2–4. Affected Workloads, RPO &amp; RTO</h2>"
         "<table><thead><tr><th>Workload</th><th>Wave</th><th>Recovery Point</th><th>Target</th>"
         "<th>RPO (est/obj min)</th><th>RTO (est/obj min)</th><th>Reliability</th><th>Verdict</th></tr></thead>"
+        "<th>RPO (est/obj min)</th><th>RTO (est/obj min)</th><th>Validation</th><th>Verdict</th></tr></thead>"
         f"<tbody>{rows_html}</tbody></table>"
         f"<h2>13. Recommendations</h2><ul>{actions_html}</ul>"
         "<h2>15. Assumptions &amp; Full JSON Appendix</h2>"
