@@ -13,6 +13,9 @@ Labels (the first category that matches wins; every rule that fired is kept in t
     T9  UNTRUSTED  malware scan not CLEAN while the scenario (or A14, security first) requires it
     T10 UNTRUSTED  not immutable while the scenario requires it
     T11 TRUSTED    nothing above fired
+    T12 UNTRUSTED  excluded by a what-if flag
+    T13 FAILED     its backup chain is BROKEN (a parent, base or required log is missing, corrupt,
+                   expired or unreachable); a point with no chain manifest is UNKNOWN, not failed
 
 Only TRUSTED points with a reachable copy are ever selected, so a compromised or corrupted point
 can never be chosen.
@@ -33,6 +36,8 @@ from src.models import (
 )
 
 from .assumptions import DEFAULT_ASSUMPTIONS, Assumptions
+from .chains import Chains
+from .replication import Replicas
 
 SUCCESS_STATUSES = frozenset({"SUCCESS"})
 
@@ -52,6 +57,8 @@ class PointDecision:
     copies: List[SourceCopy] = field(default_factory=list)
     usable_copies: List[SourceCopy] = field(default_factory=list)
     copy_issues: List[str] = field(default_factory=list)
+    chain_status: str = "UNKNOWN"  # COMPLETE / BROKEN / UNKNOWN (kept apart from point integrity)
+    chain_reasons: List[str] = field(default_factory=list)
 
     @property
     def point_id(self) -> str:
@@ -152,8 +159,15 @@ def locate_copies(
     job: Optional[BackupJob],
     targets: Dict[str, RecoveryTarget],
     a: Assumptions = DEFAULT_ASSUMPTIONS,
+    replicas: Optional[Replicas] = None,
+    incident: Optional[datetime] = None,
+    rejected: Optional[List[str]] = None,
 ) -> List[SourceCopy]:
-    """Where copies of a point live: the job's target, plus replicas (A10) and isolated copies (A11)."""
+    """Where copies of a point live: the job's target, its replicas and isolated copies (A11).
+
+    Replicas come from the replication map when there is one: only a replication that COMPLETED
+    before the incident with sound integrity counts, every other replica lands in ``rejected``.
+    Without a map, A10 (a replica on the DR Storage target) is applied and labelled an assumption."""
     copies: List[SourceCopy] = []
     seen: Set[str] = set()
 
@@ -164,10 +178,20 @@ def locate_copies(
 
     if job is not None:
         add(job.target_id, "primary")
-    if point.replicated:
+    if replicas is not None and replicas.explicit:
+        records = replicas.by_point.get(point.recovery_point_id, [])
+        if point.replicated and not records and rejected is not None:
+            rejected.append("replicated=true but the replication map has no replica: no remote copy assumed")
+        for r in records:
+            why = replicas.usable(r, incident) if incident is not None else None
+            if why is None:
+                add(r.destination_repository, "replica")
+            elif rejected is not None:
+                rejected.append(why)
+    elif point.replicated:
         for t in sorted(targets.values(), key=lambda t: t.target_id):
             if t.target_type == a.replica_target_type:
-                add(t.target_id, "replica")
+                add(t.target_id, "replica (assumed, A10)")
     if point.isolated_copy:
         for t in sorted(targets.values(), key=lambda t: t.target_id):
             if t.target_type == a.isolated_copy_target_type:
@@ -219,6 +243,9 @@ def classify_workload_points(
     down_targets: Iterable[str] = (),
     down_regions: Iterable[str] = (),
     excluded_points: Iterable[str] = (),
+    replicas: Optional[Replicas] = None,
+    chains: Optional[Chains] = None,
+    point_index: Optional[Dict[str, RecoveryPoint]] = None,
 ) -> List[PointDecision]:
     """Classify every point of one workload, newest first."""
     down_t = set(scenario.unavailable_targets) | set(down_targets)
@@ -229,10 +256,21 @@ def classify_workload_points(
     for p in ordered:
         job = jobs.get(p.job_id)
         state, reasons = classify_point(p, job, policy, scenario, a, excluded)
-        copies = locate_copies(p, job, targets, a)
+        chain_status, chain_reasons = "UNKNOWN", ["no chain manifest for this point: chain completeness can't be proven"]
+        if chains is not None:
+            oldest = scenario.incident_time - timedelta(days=policy.retention_days) if policy else None
+            chain_status, chain_reasons = chains.status(p, point_index or {}, down_t, oldest)
+            if chain_status == "BROKEN":
+                msg = "T13 FAILED: backup chain BROKEN: " + "; ".join(chain_reasons)
+                reasons = [msg] if state == TrustState.TRUSTED else reasons + [msg]
+                state = TrustState.FAILED
+        rejected: List[str] = []
+        copies = locate_copies(p, job, targets, a, replicas, scenario.incident_time, rejected)
         ok, issues = usable_copies(copies, targets, scenario, down_t, down_r)
+        issues = rejected + issues
         labelled = p.model_copy(update={"trust_state": state, "rule_trace": list(reasons)})
-        decisions.append(PointDecision(labelled, state, reasons, recoverable_time(p, job, a), copies, ok, issues))
+        decisions.append(PointDecision(labelled, state, reasons, recoverable_time(p, job, a), copies, ok, issues,
+                                       chain_status, chain_reasons))
     return decisions
 
 

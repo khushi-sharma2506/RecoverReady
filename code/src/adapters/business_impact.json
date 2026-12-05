@@ -1,0 +1,48 @@
+{
+  "version": "1.0",
+  "source": "synthetic_overlay",
+  "watermark": "RR-SYNTHETIC",
+  "provenance": "hand-authored synthetic business attributes; business_owner comes from workloads.csv, every figure here is an assumption",
+  "generation_seed": null,
+  "workloads": {
+    "WL001": {"revenue_impact_per_hour": 250000, "customer_impact": "severe", "transaction_volume_per_hour": 900000, "operational_importance": "critical", "regulatory_importance": "critical", "max_tolerable_downtime_minutes": 240, "minimum_service_level": "balance enquiries and essential transfers", "business_priority": 1},
+    "WL002": {"revenue_impact_per_hour": 20000, "customer_impact": "high", "operational_importance": "high", "regulatory_importance": "medium", "max_tolerable_downtime_minutes": 480, "manual_workaround": true, "business_priority": 3},
+    "WL003": {"revenue_impact_per_hour": 180000, "customer_impact": "severe", "transaction_volume_per_hour": 400000, "operational_importance": "critical", "regulatory_importance": "high", "max_tolerable_downtime_minutes": 240, "business_priority": 1},
+    "WL004": {"revenue_impact_per_hour": 60000, "customer_impact": "medium", "operational_importance": "critical", "regulatory_importance": "high", "max_tolerable_downtime_minutes": 720, "business_priority": 2},
+    "WL005": {"revenue_impact_per_hour": 1000, "customer_impact": "low", "operational_importance": "medium", "regulatory_importance": "medium", "max_tolerable_downtime_minutes": 2880, "manual_workaround": true, "business_priority": 4},
+    "WL006": {"revenue_impact_per_hour": 2000, "customer_impact": "low", "operational_importance": "medium", "regulatory_importance": "high", "max_tolerable_downtime_minutes": 1440, "business_priority": 4},
+    "WL007": {"revenue_impact_per_hour": 500, "customer_impact": "none", "operational_importance": "low", "regulatory_importance": "low", "max_tolerable_downtime_minutes": 4320, "business_priority": 5},
+    "WL008": {"revenue_impact_per_hour": 30000, "customer_impact": "high", "operational_importance": "high", "regulatory_importance": "medium", "max_tolerable_downtime_minutes": 480, "business_priority": 3},
+    "WL009": {"revenue_impact_per_hour": 0, "customer_impact": "severe", "operational_importance": "critical", "regulatory_importance": "critical", "max_tolerable_downtime_minutes": 120, "business_priority": 1},
+    "WL010": {"revenue_impact_per_hour": 500, "customer_impact": "low", "operational_importance": "low", "regulatory_importance": "low", "max_tolerable_downtime_minutes": 2880, "manual_workaround": true, "business_priority": 5},
+    "WL011": {"revenue_impact_per_hour": 1500, "customer_impact": "none", "operational_importance": "medium", "regulatory_importance": "medium", "max_tolerable_downtime_minutes": 2880, "business_priority": 5},
+    "WL012": {"revenue_impact_per_hour": 90000, "customer_impact": "high", "operational_importance": "critical", "regulatory_importance": "medium", "max_tolerable_downtime_minutes": 240, "business_priority": 2},
+    "WL013": {"revenue_impact_per_hour": 0, "customer_impact": "none", "operational_importance": "low", "regulatory_importance": "low", "business_priority": 6},
+    "WL014": {"revenue_impact_per_hour": 3000, "customer_impact": "medium", "operational_importance": "high", "regulatory_importance": "medium", "max_tolerable_downtime_minutes": 720, "business_priority": 4},
+    "WL015": {"revenue_impact_per_hour": 0, "customer_impact": "low", "operational_importance": "medium", "regulatory_importance": "low", "max_tolerable_downtime_minutes": 1440, "business_priority": 5},
+    "WL016": {"revenue_impact_per_hour": 10000, "customer_impact": "low", "operational_importance": "high", "regulatory_importance": "critical", "max_tolerable_downtime_minutes": 480, "business_priority": 2},
+    "WL017": {"revenue_impact_per_hour": 15000, "customer_impact": "medium", "operational_importance": "high", "regulatory_importance": "medium", "max_tolerable_downtime_minutes": 1440, "business_priority": 3},
+    "WL018": {"revenue_impact_per_hour": 5000, "customer_impact": "medium", "operational_importance": "medium", "regulatory_importance": "low", "max_tolerable_downtime_minutes": 1440, "manual_workaround": true, "business_priority": 4},
+    "WL019": {"revenue_impact_per_hour": 0, "customer_impact": "none", "operational_importance": "medium", "regulatory_importance": "high", "max_tolerable_downtime_minutes": 4320, "business_priority": 5},
+    "WL020": {"revenue_impact_per_hour": 120000, "customer_impact": "severe", "transaction_volume_per_hour": 700000, "operational_importance": "critical", "regulatory_importance": "high", "max_tolerable_downtime_minutes": 240, "business_priority": 1}
+  },
+  "services": [
+    {"service_id": "BS-RETAIL", "name": "Retail and mobile banking", "capabilities": [
+      {"capability": "balance enquiries and essential transfers", "level": "MINIMUM_VIABLE", "workloads": ["WL001", "WL009", "WL020"]},
+      {"capability": "card and instant payments", "level": "DEGRADED", "workloads": ["WL003", "WL012"]},
+      {"capability": "customer service desk", "level": "DEGRADED", "workloads": ["WL002"]},
+      {"capability": "web portal", "level": "FULLY_OPERATIONAL", "workloads": ["WL008"]},
+      {"capability": "analytics and reporting", "level": "FULLY_OPERATIONAL", "workloads": ["WL011", "WL007"]}
+    ]},
+    {"service_id": "BS-CORP", "name": "Corporate operations", "capabilities": [
+      {"capability": "ERP core", "level": "MINIMUM_VIABLE", "workloads": ["WL004", "WL009"]},
+      {"capability": "supply chain", "level": "DEGRADED", "workloads": ["WL017"]},
+      {"capability": "HR", "level": "DEGRADED", "workloads": ["WL005"]},
+      {"capability": "email and documents", "level": "FULLY_OPERATIONAL", "workloads": ["WL014", "WL006"]}
+    ]},
+    {"service_id": "BS-RISK", "name": "Risk and compliance", "capabilities": [
+      {"capability": "risk engine", "level": "MINIMUM_VIABLE", "workloads": ["WL016"]},
+      {"capability": "monitoring and logging", "level": "FULLY_OPERATIONAL", "workloads": ["WL015", "WL019"]}
+    ]}
+  ]
+}

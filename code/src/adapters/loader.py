@@ -8,10 +8,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
-from src.engine.dataset import OVERLAY_FILE, ORGANISER_INVENTORY_SHA256, DatasetError, inventory_hash, parse_tables, read_raw
+from src.engine.dataset import OVERLAYS, ORGANISER_INVENTORY_SHA256, DatasetError, inventory_hash, parse_tables, read_raw
 from src.models import (
+    BackupChains,
     BackupJob,
+    BusinessImpact,
+    ThirdPartyServices,
     InfrastructureOverlay,
+    NetworkTopology,
+    ReplicationMap,
     BackupPolicy,
     DependencyEdge,
     RecoveryPoint,
@@ -76,6 +81,11 @@ class DatasetBundle:
     watermark: str = "RR-SYNTHETIC"
     warnings: List[str] = field(default_factory=list)  # data-quality notes (see parse_tables)
     overlay: Optional[InfrastructureOverlay] = None  # synthetic infrastructure (see engine.dataset)
+    topology: Optional[NetworkTopology] = None
+    replication: Optional[ReplicationMap] = None
+    chains: Optional[BackupChains] = None
+    third_party: Optional[ThirdPartyServices] = None
+    business: Optional[BusinessImpact] = None
 
     _workloads_by_id: Dict[str, Workload] = field(init=False, repr=False)
     _policies_by_workload: Dict[str, BackupPolicy] = field(init=False, repr=False)
@@ -191,5 +201,5 @@ def load_all_datasets(data_dir: Optional[Path] = None) -> DatasetBundle:
         scenarios=tables["scenarios.json"],
         source_dir=resolved,
         warnings=warnings,
-        overlay=tables[OVERLAY_FILE],
+        **{attr: tables[name] for name, (attr, _m) in OVERLAYS.items()},
     )

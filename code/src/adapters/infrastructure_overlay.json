@@ -1,13 +1,50 @@
 {
+  "version": "1.2",
   "source": "synthetic_overlay",
   "watermark": "RR-SYNTHETIC",
+  "provenance": "hand-authored synthetic placement for the organisers' 20 workloads; their files carry no rack, host, cluster, compute or identity data",
+  "generation_seed": null,
+  "locations": {
+    "RACK-IN-A1": "DC-IN-MUM",
+    "RACK-IN-A2": "DC-IN-MUM",
+    "DC-IN-MUM": "India",
+    "RACK-IN-V1": "DC-IN-PUN",
+    "DC-IN-PUN": "India",
+    "RACK-US-B1": "DC-US-VA",
+    "DC-US-VA": "US",
+    "RACK-EU-C1": "DC-EU-FR",
+    "DC-EU-FR": "Europe"
+  },
   "_note": "Synthetic placement for the organisers' 20 workloads (their files carry no rack, host, cluster, compute or identity data). Used only when the loaded workload inventory matches theirs; never merged into the source files.",
   "racks": {
-    "RACK-IN-A1": ["HV-IN-01", "HV-IN-02", "SAN-IN-01", "TGT001"],
-    "RACK-IN-A2": ["HV-IN-03", "K8S-IN-N1", "K8S-IN-N2", "SAN-IN-02", "TGT002"],
-    "RACK-IN-V1": ["TGT004"],
-    "RACK-US-B1": ["HV-US-01", "K8S-US-N1", "K8S-US-N2", "SAN-US-01", "TGT003"],
-    "RACK-EU-C1": ["HV-EU-01", "HV-EU-02", "SAN-EU-01"]
+    "RACK-IN-A1": [
+      "HV-IN-01",
+      "HV-IN-02",
+      "SAN-IN-01",
+      "TGT001"
+    ],
+    "RACK-IN-A2": [
+      "HV-IN-03",
+      "K8S-IN-N1",
+      "K8S-IN-N2",
+      "SAN-IN-02",
+      "TGT002"
+    ],
+    "RACK-IN-V1": [
+      "TGT004"
+    ],
+    "RACK-US-B1": [
+      "HV-US-01",
+      "K8S-US-N1",
+      "K8S-US-N2",
+      "SAN-US-01",
+      "TGT003"
+    ],
+    "RACK-EU-C1": [
+      "HV-EU-01",
+      "HV-EU-02",
+      "SAN-EU-01"
+    ]
   },
   "hosts": {
     "HV-IN-01": "VSPHERE-IN",
@@ -22,42 +59,222 @@
     "HV-EU-02": "VSPHERE-EU"
   },
   "workloads": {
-    "WL001": {"host": "HV-IN-01", "shared_storage": ["SAN-IN-01"], "cpu": 32, "memory_gb": 256, "persistent_volumes": ["pv-corebank-data"]},
-    "WL002": {"host": "HV-IN-01", "shared_storage": ["SAN-IN-01"], "cpu": 16, "memory_gb": 128},
-    "WL003": {"host": "HV-IN-02", "cpu": 8, "memory_gb": 32},
-    "WL004": {"host": "HV-EU-01", "shared_storage": ["SAN-EU-01"], "cpu": 48, "memory_gb": 512},
-    "WL005": {"host": "HV-IN-02", "cpu": 4, "memory_gb": 16},
-    "WL006": {"host": "HV-US-01", "shared_storage": ["SAN-US-01"], "cpu": 4, "memory_gb": 16},
-    "WL007": {"host": "HV-US-01", "shared_storage": ["SAN-US-01"], "cpu": 32, "memory_gb": 256},
-    "WL008": {"host": "HV-IN-03", "cpu": 4, "memory_gb": 16},
-    "WL009": {"host": "HV-IN-02", "shared_storage": ["SAN-IN-01"], "cpu": 8, "memory_gb": 32},
-    "WL010": {"host": "HV-EU-01", "shared_storage": ["SAN-EU-01"], "cpu": 4, "memory_gb": 16},
-    "WL011": {"host": "HV-IN-03", "shared_storage": ["SAN-IN-02"], "cpu": 32, "memory_gb": 256, "persistent_volumes": ["pv-dwh-data"]},
-    "WL012": {"host": "K8S-US-N1", "cpu": 16, "memory_gb": 64, "image_available": true, "persistent_volumes": ["pv-api-config"]},
-    "WL013": {"host": "HV-IN-03", "shared_storage": ["SAN-IN-02"], "cpu": 4, "memory_gb": 16},
-    "WL014": {"host": "HV-EU-02", "shared_storage": ["SAN-EU-01"], "cpu": 8, "memory_gb": 64},
-    "WL015": {"host": "HV-IN-02", "cpu": 4, "memory_gb": 16},
-    "WL016": {"host": "HV-US-01", "shared_storage": ["SAN-US-01"], "cpu": 16, "memory_gb": 128},
-    "WL017": {"host": "HV-EU-02", "shared_storage": ["SAN-EU-01"], "cpu": 16, "memory_gb": 128},
-    "WL018": {"host": "HV-IN-03", "shared_storage": ["SAN-IN-02"], "cpu": 32, "memory_gb": 128},
-    "WL019": {"host": "HV-US-01", "cpu": 8, "memory_gb": 64},
-    "WL020": {"host": "K8S-IN-N1", "cpu": 16, "memory_gb": 64, "image_available": true, "persistent_volumes": ["pv-mobile-sessions"]}
+    "WL001": {
+      "host": "HV-IN-01",
+      "shared_storage": [
+        "SAN-IN-01"
+      ],
+      "cpu": 32,
+      "memory_gb": 256,
+      "persistent_volumes": [
+        "pv-corebank-data"
+      ]
+    },
+    "WL002": {
+      "host": "HV-IN-01",
+      "shared_storage": [
+        "SAN-IN-01"
+      ],
+      "cpu": 16,
+      "memory_gb": 128
+    },
+    "WL003": {
+      "host": "HV-IN-02",
+      "cpu": 8,
+      "memory_gb": 32
+    },
+    "WL004": {
+      "host": "HV-EU-01",
+      "shared_storage": [
+        "SAN-EU-01"
+      ],
+      "cpu": 48,
+      "memory_gb": 512
+    },
+    "WL005": {
+      "host": "HV-IN-02",
+      "cpu": 4,
+      "memory_gb": 16
+    },
+    "WL006": {
+      "host": "HV-US-01",
+      "shared_storage": [
+        "SAN-US-01"
+      ],
+      "cpu": 4,
+      "memory_gb": 16
+    },
+    "WL007": {
+      "host": "HV-US-01",
+      "shared_storage": [
+        "SAN-US-01"
+      ],
+      "cpu": 32,
+      "memory_gb": 256
+    },
+    "WL008": {
+      "host": "HV-IN-03",
+      "cpu": 4,
+      "memory_gb": 16
+    },
+    "WL009": {
+      "host": "HV-IN-02",
+      "shared_storage": [
+        "SAN-IN-01"
+      ],
+      "cpu": 8,
+      "memory_gb": 32
+    },
+    "WL010": {
+      "host": "HV-EU-01",
+      "shared_storage": [
+        "SAN-EU-01"
+      ],
+      "cpu": 4,
+      "memory_gb": 16
+    },
+    "WL011": {
+      "host": "HV-IN-03",
+      "shared_storage": [
+        "SAN-IN-02"
+      ],
+      "cpu": 32,
+      "memory_gb": 256,
+      "persistent_volumes": [
+        "pv-dwh-data"
+      ]
+    },
+    "WL012": {
+      "host": "K8S-US-N1",
+      "cpu": 16,
+      "memory_gb": 64,
+      "image_available": true,
+      "persistent_volumes": [
+        "pv-api-config"
+      ]
+    },
+    "WL013": {
+      "host": "HV-IN-03",
+      "shared_storage": [
+        "SAN-IN-02"
+      ],
+      "cpu": 4,
+      "memory_gb": 16
+    },
+    "WL014": {
+      "host": "HV-EU-02",
+      "shared_storage": [
+        "SAN-EU-01"
+      ],
+      "cpu": 8,
+      "memory_gb": 64
+    },
+    "WL015": {
+      "host": "HV-IN-02",
+      "cpu": 4,
+      "memory_gb": 16
+    },
+    "WL016": {
+      "host": "HV-US-01",
+      "shared_storage": [
+        "SAN-US-01"
+      ],
+      "cpu": 16,
+      "memory_gb": 128
+    },
+    "WL017": {
+      "host": "HV-EU-02",
+      "shared_storage": [
+        "SAN-EU-01"
+      ],
+      "cpu": 16,
+      "memory_gb": 128
+    },
+    "WL018": {
+      "host": "HV-IN-03",
+      "shared_storage": [
+        "SAN-IN-02"
+      ],
+      "cpu": 32,
+      "memory_gb": 128
+    },
+    "WL019": {
+      "host": "HV-US-01",
+      "cpu": 8,
+      "memory_gb": 64
+    },
+    "WL020": {
+      "host": "K8S-IN-N1",
+      "cpu": 16,
+      "memory_gb": 64,
+      "image_available": true,
+      "persistent_volumes": [
+        "pv-mobile-sessions"
+      ]
+    }
   },
   "target_compute": {
-    "TGT001": {"cpu": 256, "memory_gb": 2048},
-    "TGT002": {"cpu": 64, "memory_gb": 512},
-    "TGT003": {"cpu": 96, "memory_gb": 768},
-    "TGT004": {"cpu": 64, "memory_gb": 512}
+    "TGT001": {
+      "cpu": 256,
+      "memory_gb": 2048
+    },
+    "TGT002": {
+      "cpu": 64,
+      "memory_gb": 512
+    },
+    "TGT003": {
+      "cpu": 96,
+      "memory_gb": 768
+    },
+    "TGT004": {
+      "cpu": 64,
+      "memory_gb": 512
+    }
   },
   "identity": {
-    "services": ["WL009"],
-    "components": {"SSO": "WL009", "MFA": "WL009", "PKI": null},
+    "services": [
+      "WL009"
+    ],
+    "components": {
+      "SSO": "WL009",
+      "MFA": "WL009",
+      "PKI": null
+    },
     "primary_vault": "CV-PRIMARY",
     "credentials": [
-      {"credential_id": "recovery-admin", "kind": "admin", "vault": "CV-PRIMARY", "approved": true},
-      {"credential_id": "backup-service", "kind": "service", "vault": "CV-PRIMARY", "approved": true},
-      {"credential_id": "break-glass-01", "kind": "break_glass", "vault": "OFFLINE-SAFE", "approved": true}
+      {
+        "credential_id": "recovery-admin",
+        "kind": "admin",
+        "vault": "CV-PRIMARY",
+        "approved": true
+      },
+      {
+        "credential_id": "backup-service",
+        "kind": "service",
+        "vault": "CV-PRIMARY",
+        "approved": true
+      },
+      {
+        "credential_id": "break-glass-01",
+        "kind": "break_glass",
+        "vault": "OFFLINE-SAFE",
+        "approved": true,
+        "authorized_by": [
+          "ciso",
+          "head-of-it-ops"
+        ],
+        "expires_at": "2027-06-30T00:00:00Z",
+        "single_use": true
+      }
     ],
-    "repository_auth": {"TGT001": "directory", "TGT002": "directory", "TGT003": "directory", "TGT004": "local"}
+    "repository_auth": {
+      "TGT001": "directory",
+      "TGT002": "directory",
+      "TGT003": "directory",
+      "TGT004": "local"
+    },
+    "key_management": "KMS-PRIMARY",
+    "key_escrow": false,
+    "certificate_authority": "CA-INTERNAL"
   }
 }

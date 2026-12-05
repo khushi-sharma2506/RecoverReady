@@ -7,7 +7,7 @@ the result says what could not be assessed.
 from __future__ import annotations
 
 import statistics
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import networkx as nx
 
@@ -27,40 +27,6 @@ def components_of(overlay: Optional[InfrastructureOverlay], workload_id: str) ->
     members = {m for m in [w.host, *w.shared_storage] if m}
     racks = sorted(r for r, inside in overlay.racks.items() if members & set(inside))
     return {"host": w.host, "cluster": cluster, "shared_storage": list(w.shared_storage), "racks": racks}
-
-
-def failed_parts(overlay: Optional[InfrastructureOverlay], workload_id: str, failed: Set[str]) -> List[str]:
-    c = components_of(overlay, workload_id)
-    if not c:
-        return []
-    parts = [c["host"], c["cluster"], *c["shared_storage"], *c["racks"]]
-    return sorted({p for p in parts if p and p in failed})
-
-
-def affected_by_components(overlay: Optional[InfrastructureOverlay], failed: Set[str],
-                           workload_ids: Iterable[str]) -> Dict[str, List[str]]:
-    """Failed component -> every workload on it (a failed host takes all of its workloads)."""
-    out: Dict[str, List[str]] = {}
-    for wid in sorted(workload_ids):
-        for part in failed_parts(overlay, wid, failed):
-            out.setdefault(part, []).append(wid)
-    return out
-
-
-def colocated_targets(overlay: Optional[InfrastructureOverlay], failed: Set[str], target_ids: Iterable[str]) -> List[str]:
-    """Backup repositories inside a failed rack: their copies are lost with it."""
-    if overlay is None:
-        return []
-    ids = set(target_ids)
-    return sorted({m for r in failed if r in overlay.racks for m in overlay.racks[r] if m in ids})
-
-
-def needs_rebuild(overlay: Optional[InfrastructureOverlay], workload_id: str, scenario: Scenario,
-                  failed: Set[str], a: Assumptions) -> bool:
-    """A20: the workload's VM, host, cluster or rack failed, so its infrastructure is rebuilt first."""
-    if failed_parts(overlay, workload_id, failed):
-        return True
-    return scenario.scenario_type in a.rebuild_scenario_types and not failed
 
 
 def rebuild_minutes(platform: str, a: Assumptions) -> Tuple[float, float]:
@@ -84,34 +50,6 @@ def granular_decision(workload: Workload, scenario: Scenario, a: Assumptions) ->
         return "full", f"{workload.platform} ({family}) backups don't support object-level restore (A19)"
     return "granular", (f"only the deleted object(s) are restored ({scenario.granular_volume_fraction:.0%} of the data); "
                         f"{family} backups support object-level restore (A19)")
-
-
-# ---------------------------------------------------------------- validation
-
-def validation_checks(workload_id: str, blocked: bool, scenario: Scenario, overlay: Optional[InfrastructureOverlay],
-                      extra_failures: Set[str], extra_volumes: Set[str], identity_dependent: bool,
-                      clean_room: bool) -> Tuple[str, List[Dict[str, str]]]:
-    """Simulated post-restore checks. Any FAILED check means the restore is not a success."""
-    if blocked:
-        return "NOT_RUN", []
-    failed_data = workload_id in set(scenario.validation_failures) | extra_failures
-    checks = [{"check": "integrity", "result": "FAILED" if failed_data else "PASSED",
-               "detail": "restored data fails its consistency check (failure injected)" if failed_data
-               else "checksums and consistency checks pass (simulated)"}]
-    if clean_room:
-        checks.append({"check": "malware_rescan", "result": "PASSED", "detail": "rescanned in the clean room (simulated)"})
-    volumes = list(overlay.workloads[workload_id].persistent_volumes) if overlay and workload_id in overlay.workloads else []
-    lost = workload_id in set(scenario.volume_unavailable) | extra_volumes
-    if volumes or lost:
-        checks.append({"check": "persistent_volume", "result": "FAILED" if lost else "PASSED",
-                       "detail": "persistent volume unavailable: the application can't start on its data" if lost
-                       else f"{', '.join(volumes)} attached and readable (simulated)"})
-    if identity_dependent:
-        checks.append({"check": "authentication", "result": "PASSED",
-                       "detail": "users authenticate through the restored identity service (simulated)"})
-    checks.append({"check": "application_health", "result": "FAILED" if (failed_data or lost) else "PASSED",
-                   "detail": "health check fails" if (failed_data or lost) else "health endpoint responds (simulated)"})
-    return ("FAILED" if any(c["result"] == "FAILED" for c in checks) else "PASSED"), checks
 
 
 # ---------------------------------------------------------------- run summaries

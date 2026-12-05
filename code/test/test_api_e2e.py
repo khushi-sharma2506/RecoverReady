@@ -48,7 +48,7 @@ def test_health_and_inventory_endpoints():
     assert h["simulation_only"] is True
     assert h["watermark"] == "RR-SYNTHETIC"
     assert h["workloads"] == 20
-    assert h["scenarios"] == 5
+    assert h["scenarios"] == 13  # organiser SCN001-005 + extended SCN006-013
     assert h["targets"] == 4
 
     wls = client.get("/api/v1/workloads").json()
@@ -56,7 +56,7 @@ def test_health_and_inventory_endpoints():
     assert any(item["workload_id"] == "WL001" and item["policy"] is not None for item in wls["items"])
 
     scns = client.get("/api/v1/scenarios").json()
-    assert scns["total"] == 5
+    assert scns["total"] == 13
 
     tgts = client.get("/api/v1/targets").json()
     assert tgts["total"] == 4

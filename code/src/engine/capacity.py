@@ -6,7 +6,7 @@ tracked across the run by a ledger: workloads placed earlier take their share fi
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from src.models import RecoveryPoint, RecoveryTarget, Scenario, Workload
 
@@ -152,26 +152,40 @@ def check_target(
     return TargetCheck(target.target_id, not reasons, reasons, required, max(free, 0.0), codes)
 
 
+Router = Callable[[str, str], Tuple[Optional[object], List[str]]]  # (source, destination) -> (Route | None, why not)
+
+
 def best_source(
     decision: PointDecision, destination: RecoveryTarget, targets: Dict[str, RecoveryTarget],
-    volume_gb: float = 0.0, a: Assumptions = DEFAULT_ASSUMPTIONS,
-) -> Optional[SourceCopy]:
-    """Prefer a copy already on the destination; else the copy that arrives soonest (A2 retrieve
-    latency plus transfer over the slower of the two links)."""
+    volume_gb: float = 0.0, a: Assumptions = DEFAULT_ASSUMPTIONS, router: Optional[Router] = None,
+) -> Tuple[Optional[SourceCopy], List[str]]:
+    """Prefer a copy already on the destination; else the reachable copy that arrives soonest (A2
+    retrieve latency, route failover, transfer over the slowest of source, destination and route).
+    Returns the copy and, when none is reachable, why each was not."""
     copies = decision.usable_copies
     if not copies:
-        return None
+        return None, []
     for c in copies:
         if c.target_id == destination.target_id:
-            return c
-
-    def arrival(c: SourceCopy) -> float:
+            return c, []
+    ranked, why_not = [], []
+    for c in copies:
         src = targets[c.target_id]
-        mbps = min(src.bandwidth_mbps, destination.bandwidth_mbps) * a.network_efficiency
+        route = None
+        if router is not None:
+            route, reasons = router(c.target_id, destination.target_id)
+            if route is None:
+                why_not.append(f"{c.target_id} -> {destination.target_id}: " + ("; ".join(reasons) or "no route"))
+                continue
+        mbps = min(src.bandwidth_mbps, destination.bandwidth_mbps, getattr(route, "bottleneck_mbps", float("inf")))
+        mbps *= a.network_efficiency
         transfer = volume_gb * MEGABITS_PER_GB / (mbps * 60.0) if mbps > 0 else float("inf")
-        return a.retrieve_minutes.get(src.target_type, a.default_retrieve_minutes) + transfer
-
-    return min(copies, key=lambda c: (arrival(c), -targets[c.target_id].bandwidth_mbps, c.target_id))
+        arrival = (a.retrieve_minutes.get(src.target_type, a.default_retrieve_minutes)
+                   + getattr(route, "failover_minutes", 0.0) + transfer)
+        ranked.append((arrival, -src.bandwidth_mbps, c.target_id, c))
+    if not ranked:
+        return None, why_not
+    return min(ranked, key=lambda r: r[:3])[3], why_not
 
 
 def link_mbps(source: SourceCopy, destination: RecoveryTarget, targets: Dict[str, RecoveryTarget]) -> float:
@@ -202,6 +216,7 @@ def choose_target(
     down_regions: Iterable[str] = (),
     forced_target_id: Optional[str] = None,
     demand: Optional[Tuple[float, float]] = None,
+    router: Optional[Router] = None,
 ) -> TargetChoice:
     """Pick the eligible destination with the earliest estimated finish and reserve its space."""
     volume = recovery_volume_gb(workload, decision.point, a, scenario)
@@ -215,14 +230,20 @@ def choose_target(
         for c in checks
     ]
     ranked = []
+    unreachable: List[str] = []
     for c in checks:
         if not c.eligible:
             continue
         dest = targets[c.target_id]
-        src = best_source(decision, dest, targets, volume, a)
+        src, why_not = best_source(decision, dest, targets, volume, a, router)
         if src is None:
+            unreachable += why_not
             continue
         ranked.append((_estimated_minutes(volume, src, dest, targets, ledger, a, workload.platform), dest.target_id, src))
+    if not ranked and unreachable:
+        detail = "every eligible target is unreachable from every trusted copy: " + " | ".join(unreachable)
+        trace.append(f"TARGET BLOCKED NO_NETWORK_PATH: {detail}")
+        return TargetChoice(None, None, checks, [], "NO_NETWORK_PATH", detail, trace)
     if not ranked:
         code, detail = _no_target_blocker(checks, workload)
         trace.append(f"TARGET BLOCKED {code}: {detail}")

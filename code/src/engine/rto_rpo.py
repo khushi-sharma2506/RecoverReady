@@ -213,6 +213,9 @@ class RecoveryJob:
     cross_region: bool = False  # uses the scenario's capped cross-region link, if any
     provision: float = 0.0  # A22: rebuild infrastructure before data can land (no stream held)
     startup: float = 0.0  # A23: start the application after its prerequisites are online
+    route_caps: Dict[str, float] = field(default_factory=dict)  # network links on its route -> Mbps
+    flow_cap_mbps: float = float("inf")  # per-transfer cap on that route (loss and latency)
+    failover: float = 0.0  # minutes to switch onto an alternate route before data moves
 
 
 @dataclass
@@ -247,6 +250,9 @@ def _links(j: RecoveryJob) -> List[str]:
         links.append(src)
     if j.cross_region:
         links.append(WAN_LINK)
+    links += sorted(j.route_caps)
+    if j.flow_cap_mbps < float("inf"):
+        links.append(f"flow:{j.workload_id}")
     return links
 
 
@@ -255,6 +261,10 @@ def _caps(jobs: Sequence[RecoveryJob], wan_mbps: Optional[float]) -> Dict[str, f
     for j in jobs:
         caps[j.target_id] = j.target_bandwidth_mbps
         caps[j.source_target_id or f"source of {j.workload_id}"] = j.source_bandwidth_mbps
+        for k, v in j.route_caps.items():
+            caps[k] = min(caps.get(k, v), v)
+        if j.flow_cap_mbps < float("inf"):
+            caps[f"flow:{j.workload_id}"] = j.flow_cap_mbps
     if wan_mbps is not None:
         caps[WAN_LINK] = float(wan_mbps)
     return caps
@@ -295,7 +305,7 @@ def _pick(queue: List[int], jobs: Sequence[RecoveryJob], running_tiers: Dict[str
 
 
 def _simulate(jobs: Sequence[RecoveryJob], streams: Dict[str, int], a: Assumptions, wan_mbps: Optional[float],
-              policy: str, min_streams: int = 1):
+              policy: str, min_streams: int = 1, windows: Sequence[Tuple[str, float, float]] = ()):
     """Discrete-event run of every recovery at once. Per job: provision (no stream), then on a stream
     retrieve, transfer (shared links, rates recomputed at every start/finish) and restore."""
     n = len(jobs)
@@ -304,7 +314,8 @@ def _simulate(jobs: Sequence[RecoveryJob], streams: Dict[str, int], a: Assumptio
     queues: Dict[str, List[int]] = {}
     for i in order:
         queues.setdefault(jobs[i].target_id, []).append(i)
-    retrieve = [a.retrieve_minutes.get(j.source_type, a.default_retrieve_minutes) for j in jobs]
+    retrieve = [a.retrieve_minutes.get(j.source_type, a.default_retrieve_minutes) + j.failover for j in jobs]
+    bounds = sorted({b for _l, t0, t1 in windows for b in (t0, t1)})
     restore = [restore_minutes(j.volume_gb, j.platform, a) for j in jobs]
     start, tx_start, tx_end, finish = ([float("inf")] * n for _ in range(4))
     ready: Set[int] = {i for i in range(n) if jobs[i].provision <= 0}
@@ -329,12 +340,16 @@ def _simulate(jobs: Sequence[RecoveryJob], streams: Dict[str, int], a: Assumptio
         if not active:
             break
         moving = {i: _links(jobs[i]) for i, s in active.items() if s[0] == 2}
-        rates = max_min_rates(moving, caps)
+        now = {l: (0.0 if any(l == wl and t0 <= t < t1 for wl, t0, t1 in windows) else c) for l, c in caps.items()}
+        rates = max_min_rates(moving, now)
         for l in peak_link:
             peak_link[l] = max(peak_link[l], sum(r for i, r in rates.items() if l in moving[i]))
         steps = [s[1] if s[0] != 2 else (s[1] / (rates[i] * per_min) if rates[i] > 0 else float("inf"))
                  for i, s in active.items()]
         dt = min(steps)
+        nxt = next((b for b in bounds if b > t + 1e-9), None)
+        if nxt is not None:
+            dt = min(dt, nxt - t)  # a link goes down or comes back: rates change there
         if dt == float("inf"):  # only transfers with no bandwidth remain: they never finish
             break
         t += dt
@@ -366,7 +381,8 @@ def _weighted_finish(placed, a: Assumptions) -> Tuple[float, float]:
 
 def run_schedule(jobs: Sequence[RecoveryJob], graph: nx.DiGraph, a: Assumptions = DEFAULT_ASSUMPTIONS,
                  blocked: Iterable[str] = (), wan_mbps: Optional[float] = None,
-                 policy: str = "tier_weighted", min_streams: int = 1) -> Tuple[Dict[str, ScheduledRecovery], Set[str], Optional[ScheduleStats]]:
+                 policy: str = "tier_weighted", min_streams: int = 1,
+                 windows: Sequence[Tuple[str, float, float]] = ()) -> Tuple[Dict[str, ScheduledRecovery], Set[str], Optional[ScheduleStats]]:
     """Schedule every data restore at once, then bring workloads online in dependency order.
 
     * Each target runs up to ``concurrent_recoveries`` streams. A job takes a free stream in priority
@@ -392,12 +408,12 @@ def run_schedule(jobs: Sequence[RecoveryJob], graph: nx.DiGraph, a: Assumptions 
     for tid in tids:
         options = []
         for k in range(1, limit[tid] + 1):
-            placed, stats = _simulate(jobs, {**streams, tid: k}, a, wan_mbps, policy, min_streams)
+            placed, stats = _simulate(jobs, {**streams, tid: k}, a, wan_mbps, policy, min_streams, windows)
             weighted, makespan = _weighted_finish(placed, a)
             options.append((weighted, makespan, k, placed, stats))
         streams[tid] = min(options, key=lambda o: (o[0], o[1], o[2]))[2]
         tried[tid] = f"tried 1-{limit[tid]}"
-    placed, stats = _simulate(jobs, streams, a, wan_mbps, policy, min_streams)
+    placed, stats = _simulate(jobs, streams, a, wan_mbps, policy, min_streams, windows)
 
     restore: Dict[str, Tuple[float, float, RtoComponents, float, float, List[str]]] = {}
     job_of: Dict[str, RecoveryJob] = {}
@@ -435,7 +451,8 @@ def run_schedule(jobs: Sequence[RecoveryJob], graph: nx.DiGraph, a: Assumptions 
         if wid not in restore:
             continue
         start, finish, c, share, eff, trace = restore[wid]
-        prereqs = sorted(p for p in graph.predecessors(wid)) if wid in graph else []
+        # only blocking dependencies gate going online; soft ones leave the workload degraded instead
+        prereqs = sorted(p for p in graph.predecessors(wid) if graph[p][wid].get("blocking", True)) if wid in graph else []
         bad = [p for p in prereqs if p in blocked_set or (p in restore and p not in result)]
         if bad:
             blocked_set.add(wid)

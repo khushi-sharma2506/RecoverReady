@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "source": "synthetic_overlay",
+  "watermark": "RR-SYNTHETIC",
+  "provenance": "hand-authored synthetic external providers for the organisers' workloads; providers, SLAs and estimates are assumptions",
+  "generation_seed": null,
+  "services": [
+    {"provider_id": "PAY-NET", "service_name": "Card payment network", "category": "payment_processor", "region": "US", "sla": "99.99%", "rate_limit_per_minute": 6000, "estimated_recovery_minutes": 120},
+    {"provider_id": "SWIFT-GW", "service_name": "Interbank messaging API", "category": "banking_api", "region": "Europe", "sla": "99.95%", "estimated_recovery_minutes": 240},
+    {"provider_id": "CLOUD-IDP", "service_name": "Cloud identity federation", "category": "cloud_identity", "region": "US", "sla": "99.9%", "estimated_recovery_minutes": 180},
+    {"provider_id": "DNS-PROVIDER", "service_name": "Public DNS hosting", "category": "dns", "region": "US", "sla": "100%", "estimated_recovery_minutes": 60},
+    {"provider_id": "MAIL-SAAS", "service_name": "Outbound email", "category": "email", "region": "US", "estimated_recovery_minutes": 90},
+    {"provider_id": "MAIL-BACKUP", "service_name": "Secondary email relay", "category": "email", "region": "Europe", "estimated_recovery_minutes": 90},
+    {"provider_id": "CDN-EDGE", "service_name": "Content delivery network", "category": "cdn", "region": "Europe", "estimated_recovery_minutes": 30},
+    {"provider_id": "MON-SAAS", "service_name": "Monitoring SaaS", "category": "monitoring", "region": "US", "estimated_recovery_minutes": 60},
+    {"provider_id": "SMS-GW", "service_name": "SMS and push notifications", "category": "notification", "region": "US", "estimated_recovery_minutes": 60},
+    {"provider_id": "CERT-PROVIDER", "service_name": "Public certificate authority", "category": "certificate_or_key", "region": "US", "estimated_recovery_minutes": 240}
+  ],
+  "dependencies": [
+    {"workload_id": "WL003", "provider_id": "PAY-NET", "criticality": "mandatory", "fallback": "queue_operations"},
+    {"workload_id": "WL001", "provider_id": "SWIFT-GW", "criticality": "mandatory", "fallback": "none"},
+    {"workload_id": "WL009", "provider_id": "CLOUD-IDP", "criticality": "optional", "fallback": "degraded_mode"},
+    {"workload_id": "WL009", "provider_id": "CERT-PROVIDER", "criticality": "mandatory", "fallback": "none"},
+    {"workload_id": "WL012", "provider_id": "DNS-PROVIDER", "criticality": "mandatory", "fallback": "none"},
+    {"workload_id": "WL008", "provider_id": "CDN-EDGE", "criticality": "optional", "fallback": "cached_data"},
+    {"workload_id": "WL014", "provider_id": "MAIL-SAAS", "criticality": "mandatory", "fallback": "fallback_provider", "fallback_provider": "MAIL-BACKUP"},
+    {"workload_id": "WL015", "provider_id": "MON-SAAS", "criticality": "optional", "fallback": "none"},
+    {"workload_id": "WL020", "provider_id": "SMS-GW", "criticality": "optional", "fallback": "queue_operations"}
+  ]
+}

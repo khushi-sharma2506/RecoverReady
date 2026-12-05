@@ -150,6 +150,7 @@ class Scenario(FrozenModel):
     restrict_sources_to_required_type: bool = True  # False: any trusted reachable copy may feed the required target
     granular_unavailable: List[str] = Field(default_factory=list)  # workloads whose backup product can't restore one object
     assess_compute: bool = False  # check CPU/memory against the infrastructure overlay (needs overlay data)
+    failure_injections: List[str] = Field(default_factory=list)  # reusable injectors, same syntax as condition_flags
 
 
 class OverlayWorkload(FrozenModel):
@@ -168,6 +169,11 @@ class OverlayCredential(FrozenModel):
     kind: Literal["admin", "break_glass", "service"]
     vault: str
     approved: bool = True
+    # break-glass controls: explicit authorisation by two different people, isolated from the primary
+    # vault, time-limited, revoked after use (checked by engine.identity)
+    authorized_by: List[str] = Field(default_factory=list)
+    expires_at: Optional[datetime] = None
+    single_use: bool = False
 
 
 class OverlayIdentity(FrozenModel):
@@ -176,18 +182,168 @@ class OverlayIdentity(FrozenModel):
     primary_vault: str = "primary"
     credentials: List[OverlayCredential] = Field(default_factory=list)
     repository_auth: Dict[str, Literal["directory", "local"]] = Field(default_factory=dict)  # target -> how operators log in
+    key_management: Optional[str] = None  # KMS holding backup encryption keys
+    key_escrow: bool = False  # an offline copy of the backup keys exists (survives a KMS outage)
+    certificate_authority: Optional[str] = None
 
 
 class InfrastructureOverlay(FrozenModel):
     """Synthetic infrastructure the organisers' files don't describe (racks, hosts, clusters, compute,
     identity). Kept apart from the source data and labelled; an optional 8th file for other datasets."""
+    version: str = "1.0"
     source: str = "synthetic_overlay"
     watermark: str = "RR-SYNTHETIC"
+    provenance: str = ""
+    generation_seed: Optional[int] = None
+    locations: Dict[str, str] = Field(default_factory=dict)  # child -> parent: rack -> data centre -> region
     racks: Dict[str, List[str]] = Field(default_factory=dict)  # rack -> hosts, storage and targets inside it
     hosts: Dict[str, str] = Field(default_factory=dict)  # host -> cluster
     workloads: Dict[str, OverlayWorkload] = Field(default_factory=dict)
     target_compute: Dict[str, Dict[str, float]] = Field(default_factory=dict)  # target -> {"cpu", "memory_gb"}
     identity: OverlayIdentity = Field(default_factory=OverlayIdentity)
+
+
+class OverlayHeader(FrozenModel):
+    version: str = "1.0"
+    source: str = "synthetic_overlay"
+    watermark: str = "RR-SYNTHETIC"
+    provenance: str = ""
+    generation_seed: Optional[int] = None
+
+
+class NetworkNode(FrozenModel):
+    kind: Literal["region", "availability_zone", "datacenter", "zone", "segment", "router", "switch", "firewall",
+                  "gateway", "vpn", "load_balancer", "dns", "repository", "destination", "interface"]
+    region: Optional[str] = None
+    location: Optional[str] = None  # fault domain (rack / data centre) in the infrastructure overlay
+    deny: List[List[str]] = Field(default_factory=list)  # firewall: [source region, destination region] pairs denied
+
+
+class NetworkLink(FrozenModel):
+    link_id: str
+    a: str
+    b: str
+    bidirectional: bool = True
+    bandwidth_mbps: float = Field(gt=0)
+    utilization_pct: float = Field(default=0.0, ge=0, le=100)  # background traffic already on the link
+    latency_ms: float = Field(default=1.0, ge=0)
+    jitter_ms: float = Field(default=0.0, ge=0)
+    packet_loss_pct: float = Field(default=0.0, ge=0, lt=100)
+    availability: float = Field(default=1.0, gt=0, le=1)
+    mtu: int = Field(default=1500, gt=0)
+    timeout_s: float = Field(default=30.0, gt=0)
+    protocol_overhead_pct: float = Field(default=3.0, ge=0, lt=100)
+    shared_group: Optional[str] = None  # links that are really one physical path (shared-link identification)
+    preference: int = 100  # lower is preferred
+    failover_minutes: float = Field(default=2.0, ge=0)  # time to switch onto this link when a better route fails
+    provenance: str = "synthetic_overlay"
+
+
+class NetworkTopology(OverlayHeader):
+    nodes: Dict[str, NetworkNode] = Field(default_factory=dict)
+    links: List[NetworkLink] = Field(default_factory=list)
+    attachments: Dict[str, str] = Field(default_factory=dict)  # target -> node it connects through
+    dns_node: Optional[str] = None  # cross-site transfers resolve names through it
+    route_policy: Literal["preference", "widest", "lowest_latency"] = "preference"
+    max_routes: int = Field(default=3, ge=1, le=10)
+    parallel_streams: int = Field(default=32, ge=1)  # TCP streams per transfer (caps throughput under loss)
+
+
+class ReplicaRecord(FrozenModel):
+    recovery_point_id: str
+    source_repository: str
+    destination_repository: str
+    replication_type: Literal["synchronous", "asynchronous", "scheduled", "continuous", "snapshot"] = "scheduled"
+    start_time: datetime
+    completion_time: Optional[datetime] = None
+    status: Literal["COMPLETED", "FAILED", "IN_PROGRESS", "PARTIAL"] = "COMPLETED"
+    integrity_status: Literal["VERIFIED", "NOT_VERIFIED", "FAILED"] = "VERIFIED"
+    encrypted: bool = True
+    immutable: bool = True
+    failure_reason: Optional[str] = None
+
+
+class ReplicationMap(OverlayHeader):
+    replicas: List[ReplicaRecord] = Field(default_factory=list)
+
+
+class ChainMember(FrozenModel):
+    recovery_point_id: str
+    role: Literal["FULL", "INCREMENTAL", "DIFFERENTIAL", "SNAPSHOT", "LOG"]
+    parent: Optional[str] = None
+    status: Literal["PRESENT", "MISSING", "CORRUPTED", "EXPIRED", "PRUNED"] = "PRESENT"
+    repository: Optional[str] = None
+    checkpoint_time: Optional[datetime] = None
+
+
+class BackupChain(FrozenModel):
+    chain_id: str
+    workload_id: str
+    members: List[ChainMember]
+    requires_log_continuity: bool = False  # point-in-time recovery needs every log after the base
+
+
+class BackupChains(OverlayHeader):
+    chains: List[BackupChain] = Field(default_factory=list)
+
+
+class ThirdPartyService(FrozenModel):
+    provider_id: str
+    service_name: str
+    category: Literal["payment_processor", "banking_api", "cloud_identity", "dns", "email", "saas", "database",
+                      "cdn", "monitoring", "notification", "certificate_or_key"]
+    region: Optional[str] = None
+    endpoint: Optional[str] = None
+    availability: float = Field(default=0.999, gt=0, le=1)
+    sla: Optional[str] = None
+    rate_limit_per_minute: Optional[int] = Field(default=None, gt=0)
+    timeout_s: float = Field(default=30.0, gt=0)
+    estimated_recovery_minutes: float = Field(default=240.0, ge=0)  # provider's own restoration estimate
+    responsibility: str = "external: the provider restores its own service"
+
+
+class ThirdPartyDependency(FrozenModel):
+    workload_id: str
+    provider_id: str
+    criticality: Literal["mandatory", "optional"] = "mandatory"
+    fallback: Literal["none", "fallback_provider", "cached_data", "queue_operations", "degraded_mode"] = "none"
+    fallback_provider: Optional[str] = None
+
+
+class ThirdPartyServices(OverlayHeader):
+    services: List[ThirdPartyService] = Field(default_factory=list)
+    dependencies: List[ThirdPartyDependency] = Field(default_factory=list)
+
+
+class BusinessAttributes(FrozenModel):
+    business_owner: Optional[str] = None
+    revenue_impact_per_hour: float = Field(default=0.0, ge=0)
+    customer_impact: Literal["none", "low", "medium", "high", "severe"] = "medium"
+    transaction_volume_per_hour: float = Field(default=0.0, ge=0)
+    operational_importance: Literal["low", "medium", "high", "critical"] = "medium"
+    regulatory_importance: Literal["low", "medium", "high", "critical"] = "medium"
+    max_tolerable_downtime_minutes: Optional[float] = Field(default=None, gt=0)
+    minimum_service_level: Optional[str] = None
+    manual_workaround: bool = False
+    business_priority: Optional[int] = Field(default=None, ge=1)  # 1 = first
+
+
+class BusinessCapability(FrozenModel):
+    capability: str
+    level: Literal["MINIMUM_VIABLE", "DEGRADED", "FULLY_OPERATIONAL"]  # the service level this capability belongs to
+    workloads: List[str]
+
+
+class BusinessService(FrozenModel):
+    service_id: str
+    name: str
+    capabilities: List[BusinessCapability]
+    degraded_operation_allowed: bool = True
+
+
+class BusinessImpact(OverlayHeader):
+    workloads: Dict[str, BusinessAttributes] = Field(default_factory=dict)
+    services: List[BusinessService] = Field(default_factory=list)
 
 
 class RtoBreakdown(FrozenModel):
@@ -226,7 +382,7 @@ class WhatIfRequest(SimulationRequest):
     unavailable_regions_override: Optional[List[str]] = None
     unavailable_targets_override: Optional[List[str]] = None
     require_clean_room_override: Optional[bool] = None
-    scheduling_policy: Literal["tier_weighted", "rto_first", "size_first", "fair_share"] = "tier_weighted"
+    scheduling_policy: Literal["tier_weighted", "rto_first", "size_first", "fair_share", "business_impact"] = "tier_weighted"
 
 
 class WorkloadRecoveryPlan(FrozenModel):
@@ -268,6 +424,13 @@ class WorkloadRecoveryPlan(FrozenModel):
     validation_result: Optional[Literal["PASSED", "FAILED", "NOT_RUN"]] = None
     validation_checks: List[Dict[str, str]] = Field(default_factory=list)
     infrastructure: Dict[str, Any] = Field(default_factory=dict)  # rack, host, cluster, rebuild times
+    route: Dict[str, Any] = Field(default_factory=dict)  # network path the data took and its limits
+    replica: Dict[str, Any] = Field(default_factory=dict)  # replication record behind a replica source
+    integrity_dimensions: Dict[str, str] = Field(default_factory=dict)  # point / chain / repository / restore, never merged
+    readiness: Dict[str, Optional[float]] = Field(default_factory=dict)  # minutes to each readiness milestone
+    readiness_state: Optional[str] = None  # READY / DEGRADED / NOT_READY / BLOCKED / BLOCKED_EXTERNAL
+    external_dependencies: List[Dict[str, Any]] = Field(default_factory=list)  # third-party services and how they affect it
+    business: Dict[str, Any] = Field(default_factory=dict)  # downtime cost, tolerable downtime, priority
 
 
 class WhatIfWorkloadDelta(FrozenModel):
@@ -340,6 +503,12 @@ class SimulationResult(FrozenModel):
     infrastructure_assessment: Dict[str, Any] = Field(default_factory=dict)
     identity_assessment: Dict[str, Any] = Field(default_factory=dict)
     indirect_impacts: List[Dict[str, Any]] = Field(default_factory=list)  # running workloads that wait on a failed prerequisite
+    fault_domains: Dict[str, Any] = Field(default_factory=dict)  # failed roots, propagation, common-mode risks
+    network_assessment: Dict[str, Any] = Field(default_factory=dict)
+    replication_summary: Dict[str, Any] = Field(default_factory=dict)
+    events: List[Dict[str, Any]] = Field(default_factory=list)  # ordered environment events (time, kind, subject)
+    business_services: List[Dict[str, Any]] = Field(default_factory=list)  # partial-recovery levels per business service
+    third_party_assessment: Dict[str, Any] = Field(default_factory=dict)
     comparison: Optional[WhatIfComparison] = None
     simulation_only: bool = True
 

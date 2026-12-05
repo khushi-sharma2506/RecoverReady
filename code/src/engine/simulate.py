@@ -20,7 +20,7 @@ import json
 import random
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -77,18 +77,22 @@ from .rto_rpo import (
     verdict_for,
     worst,
 )
+from .chains import ChainConditions, Chains
+from .environment import Environment, common_mode_risks, fault_graph, propagate
 from .extended import (
-    affected_by_components,
     capacity_summary,
-    colocated_targets,
     components_of,
     granular_decision,
     indirect_impacts,
-    needs_rebuild,
     rebuild_minutes,
     schedule_stats,
-    validation_checks,
 )
+from .business import service_levels, workload_business
+from .network import Network, NetworkConditions, Route
+from .third_party import ExternalConditions, assess_external
+from .validators import platform_validation
+from .replication import ReplicationConditions, Replicas
+from .replication import lag_minutes as replication_lag
 from .identity import assess_identity
 from .trust import Selection, classify_workload_points, select_recovery_point, target_unavailable_reason
 from .validate import validate_simulation_result
@@ -117,10 +121,37 @@ class Conditions:
     components_down: Set[str] = field(default_factory=set)
     vault_down: bool = False
     compromised: Set[str] = field(default_factory=set)
+    net: NetworkConditions = field(default_factory=NetworkConditions)
+    rep: ReplicationConditions = field(default_factory=ReplicationConditions)
+    chain: ChainConditions = field(default_factory=ChainConditions)
+    dependency_class: Dict[str, str] = field(default_factory=dict)  # dependency_id or "dependent->prerequisite" -> class
+    identity_failures: Set[str] = field(default_factory=set)
+    ext: ExternalConditions = field(default_factory=ExternalConditions)
+    validation_check: Dict[str, Set[str]] = field(default_factory=dict)  # workload -> failing checks ("*" = data check)
+
+
+DEPENDENCY_CLASSES = ("HARD", "SOFT", "OPTIONAL", "CONDITIONAL", "NETWORK", "IDENTITY", "STORAGE", "DATABASE",
+                      "THIRD_PARTY", "INFRASTRUCTURE")
+# Network injectors: outages make a path unusable, degradations make it slower (never the same thing).
+_NET_SET = {"link_down": "down_links", "routing_misconfig": "down_links", "node_down": "down_nodes",
+            "gateway_failure": "down_nodes", "vpn_failure": "down_nodes", "firewall_deny": "firewall_deny",
+            "tls_failure": "tls_failed"}
+_NET_NUMBER = {"bandwidth_reduction": "bandwidth_pct", "saturation": "utilization_pct", "latency_spike": "latency_ms",
+               "jitter": "jitter_ms", "packet_loss": "loss_pct", "intermittent": "availability"}
+_NET_BLACKHOLE = {"mtu_mismatch": "MTU mismatch black-holes full-size packets",
+                  "connection_timeout": "connections time out"}
+
+
+def _number(key: str, value: str) -> Tuple[str, float]:
+    name, _, amount = value.partition("=")
+    try:
+        return name.strip(), float(amount)
+    except ValueError:
+        raise ValueError(f"{key} needs '<id>=<number>'") from None
 
 
 _SET_FLAGS = {
-    "validation_fail": "validation_fail", "granular_unavailable": "granular_unavailable",
+    "granular_unavailable": "granular_unavailable",
     "config_missing": "config_missing", "image_missing": "image_missing", "volume_unavailable": "volume_unavailable",
     "component_down": "components_down", "credential_compromised": "compromised",
 }
@@ -135,6 +166,12 @@ def parse_conditions(flags: Sequence[str], dataset: Dataset) -> Conditions:
         key, value = key.strip().lower(), value.strip()
         if key == "credential_vault_down":
             c.vault_down = True
+            continue
+        if key == "dns_outage":
+            c.net.dns_down = True
+            continue
+        if key == "replication_credentials_unavailable":
+            c.rep.credentials_unavailable = True
             continue
         if not value:
             raise ValueError(f"Condition flag '{raw}' needs a value, e.g. target_down:<target_id>")
@@ -155,6 +192,14 @@ def parse_conditions(flags: Sequence[str], dataset: Dataset) -> Conditions:
             c.added_edges.append((prerequisite, dependent))
         elif key == "remove_dependency":
             c.removed_edges.append(parse_edge(value, dataset.dependencies))
+        elif key == "validation_fail":
+            wid, _, check = value.partition("=")
+            c.validation_fail.add(wid.strip())
+            c.validation_check.setdefault(wid.strip(), set()).add(check.strip() or "*")
+        elif key == "identity_failure":
+            c.identity_failures.add(value.upper())
+        elif c.ext.take(key, value):
+            pass
         elif key in _SET_FLAGS:
             getattr(c, _SET_FLAGS[key]).add(value)
         elif key in _TARGET_NUMBER_FLAGS:
@@ -167,6 +212,54 @@ def parse_conditions(flags: Sequence[str], dataset: Dataset) -> Conditions:
             if number < 0 or (key == "capacity_reduction" and number > 100):
                 raise ValueError(f"{key} value out of range: {amount}")
             getattr(c, name)[tid.strip()] = number
+        elif key in _NET_SET:
+            getattr(c.net, _NET_SET[key]).add(value)
+        elif key in _NET_BLACKHOLE:
+            c.net.blackholed[value] = _NET_BLACKHOLE[key]
+        elif key in _NET_NUMBER:
+            name, number = _number(key, value)
+            if key == "intermittent" and not 0 < number <= 1:
+                raise ValueError("intermittent availability must be in (0, 1]")
+            if key in ("bandwidth_reduction", "saturation", "packet_loss") and not 0 <= number < 100:
+                raise ValueError(f"{key} percentage must be in [0, 100)")
+            getattr(c.net, _NET_NUMBER[key])[name] = number
+        elif key == "region_partition":
+            a_, _, b_ = value.partition("|")
+            if not b_:
+                raise ValueError("region_partition needs '<region>|<region>'")
+            c.net.partitions.add((a_.strip(), b_.strip()))
+        elif key == "cross_region_congestion":
+            try:
+                c.net.cross_region_congestion_pct = float(value)
+            except ValueError:
+                raise ValueError("cross_region_congestion needs a percentage") from None
+        elif key == "link_outage":
+            lid, _, window = value.partition("=")
+            try:
+                t0, t1 = (float(x) for x in window.split("-", 1))
+            except ValueError:
+                raise ValueError("link_outage needs '<link_id>=<from>-<to>' in minutes") from None
+            if t1 <= t0:
+                raise ValueError("link_outage window must end after it starts")
+            c.net.outages.append((lid.strip(), t0, t1))
+        elif key == "replication_lag":
+            name, number = _number(key, value)
+            c.rep.lag_minutes[name] = number
+        elif key == "replication_failed":
+            c.rep.failed.add(value)
+        elif key == "replica_corrupt":
+            c.rep.corrupt.add(value)
+        elif key == "chain_member_missing":
+            c.chain.missing.add(value)
+        elif key == "chain_member_corrupt":
+            c.chain.corrupt.add(value)
+        elif key == "log_gap":
+            c.chain.log_gap.add(value)
+        elif key == "dependency_class":
+            dep, _, cls = value.rpartition("=")
+            if cls.strip().upper() not in DEPENDENCY_CLASSES:
+                raise ValueError(f"dependency_class must be one of {', '.join(DEPENDENCY_CLASSES)}")
+            c.dependency_class[dep.strip()] = cls.strip().upper()
         elif key == "available_tb":
             tid, _, amount = value.partition("=")
             try:
@@ -226,6 +319,13 @@ class WorkloadOutcome:
     validation_result: Optional[str] = None
     validation_checks: List[Dict[str, str]] = field(default_factory=list)
     infrastructure: Dict[str, object] = field(default_factory=dict)
+    route: Dict[str, object] = field(default_factory=dict)
+    replica: Dict[str, object] = field(default_factory=dict)
+    integrity_dimensions: Dict[str, str] = field(default_factory=dict)
+    readiness: Dict[str, Optional[float]] = field(default_factory=dict)
+    readiness_state: Optional[str] = None
+    external_dependencies: List[Dict[str, object]] = field(default_factory=list)
+    business: Dict[str, object] = field(default_factory=dict)
 
     def to_plan(self) -> WorkloadRecoveryPlan:
         sel = self.selection.selected
@@ -306,6 +406,13 @@ class WorkloadOutcome:
             validation_result=self.validation_result,
             validation_checks=list(self.validation_checks),
             infrastructure=dict(self.infrastructure),
+            route=dict(self.route),
+            replica=dict(self.replica),
+            integrity_dimensions=dict(self.integrity_dimensions),
+            readiness=dict(self.readiness),
+            readiness_state=self.readiness_state,
+            external_dependencies=list(self.external_dependencies),
+            business=dict(self.business),
         )
         if breakdown is not None:
             kwargs["rto_breakdown"] = breakdown
@@ -338,6 +445,12 @@ class EngineRun:
     identity_assessment: Dict[str, object] = field(default_factory=dict)
     indirect_impacts: List[Dict[str, object]] = field(default_factory=list)
     placement_order: List[str] = field(default_factory=list)  # priority order targets were handed out in
+    fault_domains: Dict[str, object] = field(default_factory=dict)
+    network_assessment: Dict[str, object] = field(default_factory=dict)
+    replication_summary: Dict[str, object] = field(default_factory=dict)
+    events: List[Dict[str, object]] = field(default_factory=list)
+    business_services: List[Dict[str, object]] = field(default_factory=list)
+    third_party_assessment: Dict[str, object] = field(default_factory=dict)
 
     @property
     def simulation_id(self) -> str:
@@ -435,6 +548,12 @@ class EngineRun:
             infrastructure_assessment=dict(self.infrastructure_assessment),
             identity_assessment=dict(self.identity_assessment),
             indirect_impacts=list(self.indirect_impacts),
+            fault_domains=dict(self.fault_domains),
+            network_assessment=dict(self.network_assessment),
+            replication_summary=dict(self.replication_summary),
+            events=list(self.events),
+            business_services=list(self.business_services),
+            third_party_assessment=dict(self.third_party_assessment),
             simulation_only=True,
         )
         return res
@@ -536,15 +655,8 @@ def _expand_synthetic_scale(dataset: Dataset, scenario: Scenario, seed: int) -> 
         )
         added_ids.append(wid)
 
-    expanded = Dataset(
-        workloads=workloads,
-        policies=policies,
-        targets=dict(dataset.targets),
-        jobs=jobs,
-        recovery_points=rps,
-        dependencies=list(dataset.dependencies),
-        scenarios=dict(dataset.scenarios),
-    )
+    # replace() keeps every overlay (network, replication, chains, business, ...) and the data warnings
+    expanded = replace(dataset, workloads=workloads, policies=policies, jobs=jobs, recovery_points=rps)
     return expanded, added_ids
 
 
@@ -568,17 +680,23 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
                 a = a.with_overrides(clean_room_scenario_types=())
         if scn_updates:
             scenario = scenario.model_copy(update=scn_updates)
-    cond = parse_conditions(request.condition_flags, dataset)
+    cond = parse_conditions(list(scenario.failure_injections) + list(request.condition_flags), dataset)
     overlay = dataset.overlay
     failed = set(scenario.failed_components) | cond.components_down
     all_targets = {**dataset.targets, **{t.target_id: t for t in scenario.additional_targets}}
     identity = assess_identity(scenario, overlay, dataset.dependencies, set(dataset.workloads), set(all_targets),
-                               cond.vault_down, sorted(cond.compromised))
-    by_component = affected_by_components(overlay, failed, dataset.workloads)
+                               cond.vault_down, sorted(cond.compromised), sorted(cond.identity_failures))
+    # Fault domains: a failed rack / host / cluster / data centre fails what it contains, nothing beside it.
+    fgraph = fault_graph(overlay, dataset.topology, dataset.workloads, all_targets)
+    cause = propagate(fgraph, failed)
+    by_component: Dict[str, List[str]] = {}
+    for ent, root in sorted(cause.items()):
+        if ent in dataset.workloads:
+            by_component.setdefault(root, []).append(ent)
     run_ids = list(request.workload_ids or (list(scenario.affected_workloads) + extra_ids))
     if not request.workload_ids:  # a failed host, rack or identity service takes its workloads with it
         run_ids += sorted({w for ws in by_component.values() for w in ws} | set(identity.restore_ids) - set(run_ids))
-    colocated = colocated_targets(overlay, failed, all_targets)
+    colocated = sorted(e for e in cause if e in all_targets)
     scn_extra: Dict[str, object] = {}
     if colocated:
         scn_extra["unavailable_targets"] = sorted(set(scenario.unavailable_targets) | set(colocated))
@@ -629,19 +747,42 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
 
     graph = build_dependency_graph(dataset.dependencies, nodes=run_ids, removed=removed, extra=cond.added_edges)
     estate = build_dependency_graph(dataset.dependencies, removed=removed, extra=cond.added_edges)
-    # A loop blocks a workload even when the other members are outside this run: its chain of
-    # prerequisites never bottoms out, so it can't be brought online in a valid order.
+    # Operational class per edge (A24, per-edge overrides from flags); the source dependency_type is kept.
+    for g_ in (graph, estate):
+        for u, v, d in g_.edges(data=True):
+            base = a.dependency_class.get(d.get("dependency_type", ""), "HARD")
+            cls = (cond.dependency_class.get(d.get("dependency_id", "")) or cond.dependency_class.get(f"{v}->{u}") or base)
+            if base == "IDENTITY" and cls not in a.blocking_dependency_classes:
+                cls = "IDENTITY"  # an identity prerequisite can't be skipped: authentication must work first
+            d["dependency_class"] = cls
+            d["blocking"] = cls in a.blocking_dependency_classes
+    hard_graph = graph.edge_subgraph([(u, v) for u, v, d in graph.edges(data=True) if d["blocking"]]).copy()
+    hard_graph.add_nodes_from(graph.nodes)
+    hard_estate = estate.edge_subgraph([(u, v) for u, v, d in estate.edges(data=True) if d["blocking"]]).copy()
+    hard_estate.add_nodes_from(estate.nodes)
+    # A loop of blocking dependencies blocks a workload even when the other members are outside this run:
+    # its chain of prerequisites never bottoms out. Soft loops only degrade.
     run_set = set(run_ids)
-    cycles = [c for c in find_cycles(estate) if run_set.intersection(c)]
+    cycles = [c for c in find_cycles(hard_estate) if run_set.intersection(c)]
     in_cycle = {n for c in cycles for n in c}
-    cycle_blocked = blocked_by_cycles(estate, cycles) & run_set
-    waves = recovery_waves(graph)
+    cycle_blocked = blocked_by_cycles(hard_estate, cycles) & run_set
+    waves = recovery_waves(hard_graph)
     wave_map = wave_of(waves)
 
     # 1. trust + selection. A target the scenario adds (a synthetic clean room) holds no backups,
     # so it is never a copy location, only a destination.
     added = {t.target_id for t in scenario.additional_targets}
     copy_targets = {tid: t for tid, t in targets.items() if tid not in added}
+    replicas = Replicas(dataset.replication, cond.rep, {p.recovery_point_id: p.workload_id for p in dataset.recovery_points})
+    chains = Chains(dataset.chains, cond.chain)
+    point_index = {p.recovery_point_id: p for p in dataset.recovery_points}
+    down_everywhere = set(scenario.unavailable_regions) | cond.down_regions
+    net_cause = propagate(fgraph, failed | down_everywhere)
+    net = Network(dataset.topology, cond.net, set(net_cause))
+
+    def router(src: str, dst: str):
+        return net.route(src, dst, targets[src].region, targets[dst].region)
+
     selections: Dict[str, Selection] = {}
     for wid in run_ids:
         points = [
@@ -651,6 +792,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         decisions = classify_workload_points(
             points, dataset.jobs, dataset.policies.get(wid), scenario, copy_targets, a,
             cond.down_targets | set(identity.inaccessible_repositories), cond.down_regions, cond.excluded_points,
+            replicas, chains, point_index,
         )
         selections[wid] = select_recovery_point(wid, decisions, scenario)
 
@@ -663,12 +805,15 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
                                   set(scenario.unavailable_regions) | set(cond.down_regions))
         for t in targets.values() if t.target_type == req_type
     ] if req_type else []
-    rebuild = {w: needs_rebuild(overlay, w, scenario, failed, a) for w in run_ids}
+    rebuild = {w: w in cause or (scenario.scenario_type in a.rebuild_scenario_types and not failed) for w in run_ids}
     for wid in run_ids:
         sel = selections[wid]
         ov_w = overlay.workloads.get(wid) if overlay else None
+        policy_w = dataset.policies.get(wid)
         if identity.blocker:
             blockers[wid] = (identity.blocker, identity.blocker_detail or "")
+        elif identity.keys_unavailable and policy_w is not None and policy_w.encryption_enabled:
+            blockers[wid] = ("ENCRYPTION_KEYS_UNAVAILABLE", f"its backups are encrypted and {identity.keys_unavailable}")
         elif wid in scenario.config_missing or (rebuild[wid] and ov_w is not None and not ov_w.config_backup):
             blockers[wid] = ("INFRA_CONFIG_MISSING", "its VM or cluster definition is not backed up, so the infrastructure can't be recreated")
         elif wid in scenario.image_missing or (rebuild[wid] and ov_w is not None and ov_w.image_available is False):
@@ -686,7 +831,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         elif wid in cond.down_workloads:
             blockers[wid] = ("DEPENDENCY_BLOCKED", f"{wid} is flagged down")
         else:
-            needs_down = sorted(p for p in (estate.predecessors(wid) if wid in estate else []) if p in cond.down_workloads)
+            needs_down = sorted(p for p in (hard_estate.predecessors(wid) if wid in hard_estate else []) if p in cond.down_workloads)
             if needs_down:
                 blockers[wid] = ("DEPENDENCY_BLOCKED", f"needs {', '.join(needs_down)}, which is down")
 
@@ -701,11 +846,16 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             return (wave_map.get(wid, 0), w.rto_minutes, custom, wid)
         if sched_policy == "size_first":
             return (wave_map.get(wid, 0), w.data_size_gb, custom, wid)
+        if sched_policy == "business_impact":
+            b = dataset.business.workloads.get(wid) if dataset.business else None
+            return (wave_map.get(wid, 0), (b.business_priority or 99) if b else 99, custom,
+                    -(b.revenue_impact_per_hour if b else 0.0), wid)
         return (wave_map.get(wid, 0), custom, w.rto_minutes, wid)
 
     ledger = CapacityLedger(targets, overlay.target_compute if (overlay and scenario.assess_compute) else None)
     choices: Dict[str, TargetChoice] = {}
     volumes: Dict[str, float] = {}
+    routes: Dict[str, Optional[Route]] = {}
     jobs: List[RecoveryJob] = []
     placement_order = sorted(run_ids, key=priority)
     for wid in placement_order:
@@ -716,13 +866,32 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         demand = (ov_w.cpu, ov_w.memory_gb) if (ledger.compute_total and ov_w is not None) else None
         volumes[wid] = recovery_volume_gb(workloads[wid], sel.selected.point, a, scenario)
         choice = choose_target(workloads[wid], sel.selected, targets, scenario, ledger, a,
-                               cond.down_targets, cond.down_regions, request.target_id, demand)
+                               cond.down_targets, cond.down_regions, request.target_id, demand,
+                               router if dataset.topology is not None else None)
+        if choice.blocker == "NO_NETWORK_PATH":
+            # The newest trusted point can't reach any eligible target over the network: fall back to the
+            # next older usable point whose copy can (data loss grows, but recovery is still possible).
+            older = [d for d in sel.decisions if d.usable and d.recoverable_time < sel.selected.recoverable_time]
+            for d in older:
+                alt = choose_target(workloads[wid], d, targets, scenario, ledger, a, cond.down_targets, cond.down_regions,
+                                    request.target_id, demand, router)
+                if not alt.blocker:
+                    newer = [x for x in sel.decisions if x.recoverable_time > d.recoverable_time]
+                    sel = Selection(wid, d, newer, sel.decisions, None, None, sel.trace + [
+                        f"RESELECT {d.point_id}: {sel.selected.point_id} has no network path to an eligible target "
+                        f"({choice.blocker_detail})"])
+                    selections[wid] = sel
+                    volumes[wid] = recovery_volume_gb(workloads[wid], d.point, a, scenario)
+                    choice = alt
+                    break
         choices[wid] = choice
         if choice.blocker:
             blockers[wid] = (choice.blocker, choice.blocker_detail or "")
             continue
         dest, src = choice.target, choice.source
         provision, startup = rebuild_minutes(workloads[wid].platform, a) if rebuild[wid] else (0.0, 0.0)
+        route = router(src.target_id, dest.target_id)[0] if (dataset.topology is not None and src.target_id != dest.target_id) else None
+        routes[wid] = route
         jobs.append(RecoveryJob(
             workload_id=wid,
             target_id=dest.target_id,
@@ -738,17 +907,20 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             cross_region=targets[src.target_id].region != dest.region,
             provision=provision,
             startup=startup,
+            route_caps=dict(route.link_caps) if route else {},
+            flow_cap_mbps=route.flow_cap_mbps if route else float("inf"),
+            failover=route.failover_minutes if route else 0.0,
         ))
 
     # 4. schedule
     started = time.perf_counter()
     scheduled, dep_blocked, sched_stats = run_schedule(
         jobs, graph, a, blocked=set(blockers), wan_mbps=scenario.cross_region_bandwidth_mbps, policy=sched_policy,
-        min_streams=a.fair_share_min_streams)
+        min_streams=a.fair_share_min_streams, windows=net.outage_windows())
     scheduler_ms = (time.perf_counter() - started) * 1000.0
     for wid in sorted(dep_blocked):
         if wid not in blockers:
-            bad = [p for p in graph.predecessors(wid) if p in blockers or p in dep_blocked]
+            bad = [p for p in hard_graph.predecessors(wid) if p in blockers or p in dep_blocked]
             blockers[wid] = ("DEPENDENCY_BLOCKED", f"needs {', '.join(sorted(bad))}, which cannot be recovered")
 
     # 5. outcomes
@@ -772,8 +944,12 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         verdict = Verdict.BLOCKED if blocker else worst([rpo.verdict, rto_verdict])
         identity_dependent = bool(identity.services) and bool(nx.ancestors(estate, wid) & set(identity.services)) \
             if identity.active and wid in estate else False
-        validation, checks = validation_checks(wid, blocker is not None, scenario, overlay, set(), set(),
-                                               identity_dependent, needs_clean_room(scenario, a))
+        soft_down = any(p in blockers for p in (graph.predecessors(wid) if wid in graph else [])
+                        if not graph[p][wid]["blocking"] and graph[p][wid]["dependency_class"] != "OPTIONAL")
+        validation, checks = platform_validation(
+            w, blocker is not None, scenario, overlay, a, cond.validation_check,
+            identity_dependent or (identity.active and wid in identity.services),
+            identity.certificates_failed if identity.active else None, needs_clean_room(scenario, a), soft_down)
         if validation == "FAILED":
             verdict = Verdict.FAILED  # a restore that fails validation is never a success
         mode, mode_reason = granular_decision(w, scenario, a)
@@ -865,6 +1041,8 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             trace.append(f"VERDICT {verdict.value} (worst of RPO {rpo.verdict.value} and RTO {rto_verdict.value})"
                          if not blocker else f"VERDICT {verdict.value}")
         infra = components_of(overlay, wid)
+        if wid in cause:
+            infra = {**infra, "failed_because": cause[wid]}
         if rebuild[wid] and sch is not None:
             infra = {**infra, "rebuilt": True, "provision_minutes": sch.components.provision,
                      "startup_minutes": sch.components.startup}
@@ -874,6 +1052,16 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             blocker, detail, exposure, flagged, bottleneck, " ".join(parts), impact, actions, trace, a, scenario,
             mode, mode_reason, full_extra, validation, checks, infra,
         )
+        outcomes[wid].route = _route_dict(routes.get(wid), sch)
+        outcomes[wid].replica = _replica_dict(replicas, sel, choice)
+        outcomes[wid].integrity_dimensions = {
+            "point_integrity": sel.selected.point.integrity_status if sel.selected else "no usable point",
+            "chain_integrity": (sel.selected or (sel.decisions[0] if sel.decisions else None)).chain_status
+            if (sel.selected or sel.decisions) else "UNKNOWN",
+            "repository_access": (f"reachable: {choice.source.target_id} ({choice.source.via})" if choice and choice.source
+                                  else "unreachable" if blocker else "not evaluated"),
+            "restore_validation": validation,
+        }
 
     # 6. run-level views
     indirect_downstream: Set[str] = set()
@@ -1009,7 +1197,52 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         }
     run.identity_assessment = identity.as_dict()
     run.placement_order = placement_order
-    run.indirect_impacts = indirect_impacts(estate, run_ids, outcomes, dataset.workloads, a)
+    _readiness(outcomes, graph, a)
+    cond.ext.dns_down = cond.ext.dns_down or cond.net.dns_down
+    cond.ext.regions_down |= down_everywhere
+    external = assess_external(dataset.third_party, cond.ext, set(run_ids))
+    for wid, o in outcomes.items():
+        o.external_dependencies = external.get(wid, [])
+        if o.scheduled is None or not o.external_dependencies:
+            continue
+        biz = o.readiness.get("business_functionality")
+        blocked_ext = [d for d in o.external_dependencies if d["effect"] == "BLOCKED_EXTERNAL"]
+        degraded = [d for d in o.external_dependencies if d["effect"] == "DEGRADED"]
+        waits = [d["full_function_after_minutes"] for d in blocked_ext + degraded if d["full_function_after_minutes"] is not None]
+        if blocked_ext:
+            o.readiness_state = "BLOCKED_EXTERNAL" if o.readiness_state != "NOT_READY" else o.readiness_state
+            back = [d["full_function_after_minutes"] for d in blocked_ext]
+            biz = None if biz is None or any(b is None for b in back) else max([biz] + back)
+        elif degraded and o.readiness_state == "READY":
+            o.readiness_state = "DEGRADED"
+        if biz is not None and waits:
+            biz = max([biz] + waits)
+        o.readiness["business_functionality"] = round(biz, 1) if biz is not None else None
+    for wid, o in outcomes.items():
+        operational = o.readiness.get("business_functionality") if o.readiness_state not in ("NOT_READY", "BLOCKED") else None
+        o.business = workload_business(dataset.business, wid, operational, o.scheduled is None)
+    impacts = indirect_impacts(estate, run_ids, outcomes, dataset.workloads, a)
+    ready_at = {w: (o.readiness.get("business_functionality") if o.readiness_state not in ("NOT_READY", "BLOCKED") else None)
+                for w, o in outcomes.items()}
+    ready_at.update({i["workload_id"]: i["available_at_minutes"] for i in impacts})
+    run.business_services = service_levels(dataset.business, ready_at, set(ready_at))
+    run.third_party_assessment = ({"providers": sorted({(d["provider_id"], d["status"], d["why"]) for ds_ in external.values() for d in ds_}),
+                                   "responsibility": "external providers restore their own services; recovery waits on their estimate"}
+                                  if dataset.third_party is not None else {})
+    env = _environment(scenario, cause, net_cause, failed | down_everywhere, colocated, cond, identity, outcomes, fgraph)
+    run.events = env.log()
+    run.fault_domains = {
+        "failed_roots": sorted(failed | down_everywhere),
+        "propagated": {e: c for e, c in sorted(cause.items()) if e != c},
+        "unaffected_note": "a failure only takes down what it contains (rack, host, cluster, storage); the rest of the region keeps running",
+        "common_mode_risks": common_mode_risks(
+            fgraph, [(w, c.target_id) for w in run_ids for d in selections[w].decisions[:1] for c in d.copies],
+            {t.region for t in all_targets.values()} | {w.region for w in dataset.workloads.values()}),
+        "overlay": overlay.source if overlay else None,
+    }
+    run.network_assessment = _network_dict(dataset.topology, net, cond, routes, outcomes)
+    run.replication_summary = _replication_dict(replicas, selections, run_ids)
+    run.indirect_impacts = impacts
     run.validation_warnings = validate_simulation_result(
         run.to_result(),
         capacity_by_target_gb={tid: t.available_tb * 1000.0 for tid, t in targets.items()},
@@ -1018,6 +1251,149 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
     names = set(run_ids) | set(targets) | {scenario.scenario_id}
     run.data_warnings = [w for w in dataset.warnings if names & set(re.findall(r"[\w.-]+", w))]
     return run
+
+
+def _route_dict(route: Optional[Route], sch: Optional[ScheduledRecovery]) -> Dict[str, object]:
+    if route is None:
+        return {"kind": "local" if sch else "none"}
+    return {"kind": route.kind, "links": route.links, "primary": route.primary,
+            "bottleneck_mbps": None if route.bottleneck_mbps == float("inf") else round(route.bottleneck_mbps, 1),
+            "latency_ms": round(route.latency_ms, 1), "loss_pct": round(route.loss * 100, 3),
+            "failover_minutes": route.failover_minutes, "notes": route.notes}
+
+
+def _replica_dict(replicas: Replicas, sel: Selection, choice: Optional[TargetChoice]) -> Dict[str, object]:
+    if not (sel.selected and choice and choice.source and choice.source.via.startswith("replica")):
+        return {}
+    if not replicas.explicit:
+        return {"destination": choice.source.target_id, "basis": "assumed (A10): no replication map"}
+    rec = next((r for r in replicas.by_point.get(sel.selected.point_id, [])
+                if r.destination_repository == choice.source.target_id), None)
+    if rec is None:
+        return {}
+    lag = replication_lag(rec, sel.selected.point.created_time)
+    return {"destination": rec.destination_repository, "source": rec.source_repository, "type": rec.replication_type,
+            "completed": rec.completion_time.isoformat() if rec.completion_time else None,
+            "lag_minutes": round(lag, 1) if lag is not None else None, "integrity": rec.integrity_status}
+
+
+def _readiness(outcomes: Dict[str, "WorkloadOutcome"], graph: nx.DiGraph, a: Assumptions) -> None:
+    """Milestones: infrastructure online, data restored, service started, application operational (hard
+    prerequisites ready and validated), business functionality (soft prerequisites ready too)."""
+    def business(wid: str, seen: Set[str]) -> Optional[float]:
+        o = outcomes[wid]
+        if o.scheduled is None or wid in seen:
+            return None
+        t = o.scheduled.online
+        for p in (graph.predecessors(wid) if wid in graph else []):
+            d = graph[p][wid]
+            if d.get("blocking", True) or d.get("dependency_class") == "OPTIONAL" or p not in outcomes:
+                continue
+            pt = business(p, seen | {wid})
+            if pt is None:
+                return None
+            t = max(t, pt)
+        return t
+
+    for wid, o in outcomes.items():
+        s_ = o.scheduled
+        if s_ is None:
+            o.readiness, o.readiness_state = {}, "BLOCKED"
+            continue
+        c = s_.components
+        biz = business(wid, set())
+        o.readiness = {
+            "infrastructure_online": round(c.provision, 1),
+            "data_restored": round(s_.restore_finish, 1),
+            "service_started": round(s_.restore_finish + c.dep_wait + c.startup, 1),
+            "application_operational": round(s_.online, 1),
+            "business_functionality": round(biz, 1) if biz is not None else None,
+        }
+        o.readiness_state = ("NOT_READY" if o.validation_result == "FAILED" else "DEGRADED" if biz is None or biz > s_.online + 1e-6
+                             else "READY")
+
+
+def _environment(scenario: Scenario, cause: Dict[str, str], net_cause: Dict[str, str], roots: Set[str],
+                 colocated: List[str], cond: "Conditions", identity, outcomes: Dict[str, "WorkloadOutcome"],
+                 fgraph: nx.DiGraph) -> Environment:
+    env = Environment()
+    for r in sorted(roots):
+        env.emit(0.0, "FAILURE_BEGINS", r, "injected by the scenario or a condition flag", "FAILED")
+    for e, root in sorted({**net_cause, **cause}.items()):
+        if e != root:
+            env.emit(0.0, "FAILURE_PROPAGATES", e, f"inside failed {root}", "FAILED")
+    for t in colocated:
+        env.emit(0.0, "BACKUP_UNAVAILABLE", t, "repository lost with its failure domain", "FAILED")
+    n = cond.net
+    for x in sorted(n.down_links | n.down_nodes | set(n.blackholed) | n.tls_failed | n.firewall_deny):
+        env.emit(0.0, "NETWORK_PATH_FAILED", x, n.blackholed.get(x, "outage injected"), "FAILED")
+    for name in ("bandwidth_pct", "utilization_pct", "latency_ms", "jitter_ms", "loss_pct", "availability"):
+        for x, v in sorted(getattr(n, name).items()):
+            env.emit(0.0, "DEGRADATION_BEGINS", x, f"{name}={v:g}", "DEGRADED")
+    if n.dns_down:
+        env.emit(0.0, "FAILURE_BEGINS", "DNS", "name resolution outage", "FAILED")
+    for pa, pb in sorted(n.partitions):
+        env.emit(0.0, "FAILURE_BEGINS", f"{pa}|{pb}", "regional network partition", "FAILED")
+    for lid, t0, t1 in sorted(n.outages):
+        env.emit(t0, "FAILURE_BEGINS", lid, f"link outage until {t1:g} min", "FAILED")
+        env.emit(t1, "RESOURCE_RETURNS", lid, "link back in service", "AVAILABLE")
+    for f in identity.failures:
+        env.emit(0.0, "FAILURE_BEGINS", f, "identity failure", "FAILED")
+    for wid in sorted(outcomes):
+        o = outcomes[wid]
+        s_ = o.scheduled
+        if s_ is None:
+            env.emit(0.0, "RECOVERY_BLOCKED", wid, o.blocker or "not schedulable", "BLOCKED")
+            continue
+        c = s_.components
+        if c.provision:
+            env.emit(0.0, "INFRASTRUCTURE_REBUILD_STARTS", wid, f"{c.provision:g} min", "RECOVERING")
+        env.emit(s_.restore_start, "RESOURCE_OCCUPIED", wid, f"stream on {s_.target_id}", "RECOVERING")
+        tx0 = s_.restore_start + c.retrieve
+        env.emit(tx0, "TRANSFER_STARTS", wid, f"{s_.effective_mbps:,.0f} Mbps average")
+        env.emit(tx0 + c.transfer, "TRANSFER_ENDS", wid, "data on the target")
+        env.emit(s_.restore_finish, "RESOURCE_RELEASED", wid, f"stream on {s_.target_id} free", "RESTORED")
+        if c.dep_wait > 0:
+            env.emit(s_.restore_finish + c.dep_wait, "DEPENDENCY_READY", wid, f"{s_.binding_dependency} online")
+        if o.validation_result == "FAILED":
+            env.emit(s_.online, "VALIDATION_FAILED", wid, "restored copy fails validation", "FAILED")
+        else:
+            env.emit(s_.online, "SERVICE_READY" if o.readiness_state == "READY" else "SERVICE_DEGRADED", wid,
+                     "validated and online", "READY" if o.readiness_state == "READY" else "DEGRADED")
+    return env
+
+
+def _network_dict(topology, net: Network, cond: "Conditions", routes: Dict[str, Optional[Route]],
+                  outcomes: Dict[str, "WorkloadOutcome"]) -> Dict[str, object]:
+    if topology is None:
+        return {"topology": "none: transfers use direct links between targets (no network overlay)"}
+    n = cond.net
+    return {
+        "topology": topology.source, "version": topology.version, "route_policy": topology.route_policy,
+        "outages": sorted(n.down_links | n.down_nodes | set(n.blackholed) | n.tls_failed | n.firewall_deny)
+                   + (["DNS"] if n.dns_down else []) + [f"{a}|{b} partition" for a, b in sorted(n.partitions)],
+        "degradations": {name: dict(getattr(n, name)) for name in ("bandwidth_pct", "utilization_pct", "latency_ms",
+                                                                    "jitter_ms", "loss_pct", "availability") if getattr(n, name)},
+        "timed_outages": [{"link": l, "from": t0, "to": t1} for l, t0, t1 in n.outages],
+        "devices_down_with_their_domain": sorted(x for x in net.failed if x in topology.nodes),
+        "routes": {w: _route_dict(r, outcomes[w].scheduled) for w, r in sorted(routes.items()) if r is not None},
+        "unreachable": {w: o.blocker_detail for w, o in sorted(outcomes.items()) if o.blocker == "NO_NETWORK_PATH"},
+    }
+
+
+def _replication_dict(replicas: Replicas, selections: Dict[str, Selection], run_ids: List[str]) -> Dict[str, object]:
+    if not replicas.explicit:
+        return {"basis": "assumed (A10): no replication map, replicas placed on the DR Storage target"}
+    rejected: Dict[str, int] = {}
+    for w in run_ids:
+        for d in selections[w].decisions:
+            for why in d.copy_issues:
+                if why.startswith("replica") or "replication" in why:
+                    key = why.split(": ", 1)[1].split(" (")[0] if ": " in why else why
+                    key = "completed after the incident" if "after the incident" in key else key
+                    rejected[key] = rejected.get(key, 0) + 1
+    return {"basis": f"replication map ({replicas.map.source}, version {replicas.map.version})",
+            "replica_records": sum(len(v) for v in replicas.by_point.values()), "rejected_replicas_by_reason": rejected}
 
 
 def explain_severity(v: Verdict) -> int:
@@ -1137,9 +1513,16 @@ def classify_points_for_workload(dataset: Dataset, workload_id: str, scenario_id
         raise ValueError(f"Unknown workload '{workload_id}'")
     scenario = dataset.scenarios[scenario_id]
     decisions = classify_workload_points(
-        dataset.points_for(workload_id), dataset.jobs, dataset.policies.get(workload_id), scenario, dataset.targets, a
+        dataset.points_for(workload_id), dataset.jobs, dataset.policies.get(workload_id), scenario, dataset.targets, a,
+        **_trust_context(dataset),
     )
     return [d.point for d in decisions]
+
+
+def _trust_context(dataset: Dataset) -> Dict[str, object]:
+    """Replication map and chain manifests with no injected faults, as the restore API sees them."""
+    return {"replicas": Replicas(dataset.replication, None, {p.recovery_point_id: p.workload_id for p in dataset.recovery_points}),
+            "chains": Chains(dataset.chains), "point_index": {p.recovery_point_id: p for p in dataset.recovery_points}}
 
 
 @dataclass(frozen=True)
@@ -1201,7 +1584,7 @@ def assess_restore_point(dataset: Dataset, workload_id: str, recovery_point_id: 
             incident_time=points[0].created_time,
         )
     decisions = classify_workload_points(points, dataset.jobs, dataset.policies.get(workload_id), scenario,
-                                         dataset.targets, a)
+                                         dataset.targets, a, **_trust_context(dataset))
     d = next(x for x in decisions if x.point_id == recovery_point_id)
     return RestoreAssessment(
         workload_id=workload_id,

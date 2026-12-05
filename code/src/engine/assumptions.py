@@ -64,6 +64,11 @@ def _tier_weight() -> Dict[str, float]:
     return {"Tier-1": 100.0, "Tier-2": 10.0, "Tier-3": 1.0}
 
 
+def _dependency_class() -> Dict[str, str]:
+    # organiser dependency_type -> operational class; the source value is kept, never rewritten
+    return {"Identity": "IDENTITY", "Database": "DATABASE", "API": "HARD", "Application": "HARD", "Injected": "HARD"}
+
+
 def _provision_minutes() -> Dict[str, float]:
     # rebuild a VM / recreate a cluster and its control plane before data can land
     return {"container": 45.0, "vm": 20.0, "database": 20.0, "server": 20.0, "default": 20.0}
@@ -99,6 +104,8 @@ ASSUMPTION_IDS: Dict[str, str] = {
     "A21": "provision_minutes",
     "A22": "startup_minutes",
     "A23": "fair_share_min_streams",
+    "A24": "dependency_class",
+    "A25": "blocking_dependency_classes",
 }
 
 
@@ -150,6 +157,13 @@ class Assumptions:
     startup_minutes: Dict[str, float] = field(default_factory=_startup_minutes)
     # A23: fair_share policy: streams each waiting criticality tier is guaranteed per target
     fair_share_min_streams: int = 1
+    # A24: operational class of each dependency type (HARD, SOFT, OPTIONAL, CONDITIONAL, NETWORK, IDENTITY,
+    # STORAGE, DATABASE, THIRD_PARTY, INFRASTRUCTURE); an unknown type is HARD (fail-safe)
+    dependency_class: Dict[str, str] = field(default_factory=_dependency_class)
+    # A25: classes that block going online; the others (SOFT, OPTIONAL) leave the dependent degraded until ready.
+    # CONDITIONAL blocks only when its prerequisite failed in this incident, which is the only case the run sees.
+    blocking_dependency_classes: Tuple[str, ...] = ("HARD", "CONDITIONAL", "NETWORK", "IDENTITY", "STORAGE",
+                                                    "DATABASE", "THIRD_PARTY", "INFRASTRUCTURE")
 
     def with_overrides(self, **overrides) -> "Assumptions":
         unknown = set(overrides) - set(self.__dataclass_fields__)

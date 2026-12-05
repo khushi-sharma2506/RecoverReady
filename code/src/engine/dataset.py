@@ -12,7 +12,7 @@ import json
 import os
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple, Union
@@ -20,8 +20,13 @@ from typing import Dict, Iterable, List, Optional, Tuple, Union
 from pydantic import ValidationError
 
 from src.models import (
+    BackupChains,
     BackupJob,
+    BusinessImpact,
+    ThirdPartyServices,
     InfrastructureOverlay,
+    NetworkTopology,
+    ReplicationMap,
     BackupPolicy,
     DependencyEdge,
     RecoveryPoint,
@@ -40,8 +45,13 @@ DATA_FILES = (
     "scenarios.json",
 )
 ZIP_RELATIVE = Path("docs") / "Data and FAQs" / "data.zip"
-OVERLAY_FILE = "infrastructure_overlay.json"  # optional 8th file: racks, hosts, clusters, compute, identity
-BUILTIN_OVERLAY = Path(__file__).resolve().parents[1] / "adapters" / OVERLAY_FILE
+OVERLAY_FILE = "infrastructure_overlay.json"  # optional: racks, hosts, clusters, compute, identity
+TOPOLOGY_FILE = "network_topology.json"  # optional: network nodes, links, routes
+REPLICATION_FILE = "replication_map.json"  # optional: where each replicated point really went
+CHAINS_FILE = "backup_chains.json"  # optional: full / incremental / log chain manifests
+THIRD_PARTY_FILE = "third_party_services.json"  # optional: external providers and who depends on them
+BUSINESS_FILE = "business_impact.json"  # optional: business attributes and services
+BUILTIN_DIR = Path(__file__).resolve().parents[1] / "adapters"
 # Workload inventory (id|name|platform|size) of the organisers' data. Their extended scenarios and the
 # synthetic overlay name their workload IDs, so both apply only to that inventory: in any other
 # dataset the same IDs mean different workloads.
@@ -84,6 +94,16 @@ SCENARIO_TYPES = (
 )
 _DATETIME_FIELDS = ("created_time", "start_time", "end_time", "incident_time", "compromise_start_time")
 MAX_REPORTED_ERRORS = 25
+# Optional overlay files: name -> (Dataset attribute, model). Each is the dataset's own file if it ships
+# one, else the built-in synthetic file for the organisers' inventory, else absent.
+OVERLAYS = {
+    OVERLAY_FILE: ("overlay", InfrastructureOverlay),
+    TOPOLOGY_FILE: ("topology", NetworkTopology),
+    REPLICATION_FILE: ("replication", ReplicationMap),
+    CHAINS_FILE: ("chains", BackupChains),
+    THIRD_PARTY_FILE: ("third_party", ThirdPartyServices),
+    BUSINESS_FILE: ("business", BusinessImpact),
+}
 _INT_FIELDS = {f: [n for n, fi in m.model_fields.items() if fi.annotation is int] for f, (m, _k, _r) in TABLES.items()}
 
 
@@ -207,18 +227,20 @@ def _parse_scenarios(text: str, errors: List[str]) -> List[Scenario]:
     return out
 
 
-def _parse_overlay(text: Optional[str], workloads: List[Workload], errors: List[str]) -> Optional[InfrastructureOverlay]:
-    """The dataset's own overlay if it ships one, else the built-in synthetic one for the organisers' inventory."""
+def _parse_overlay(name: str, text: Optional[str], workloads: List[Workload], errors: List[str]):
+    """The dataset's own overlay file if it ships one, else the built-in synthetic one for the organisers' inventory."""
+    model = OVERLAYS[name][1]
     if text is None:
-        if inventory_hash(workloads) != ORGANISER_INVENTORY_SHA256 or not BUILTIN_OVERLAY.is_file():
+        builtin = BUILTIN_DIR / name
+        if inventory_hash(workloads) != ORGANISER_INVENTORY_SHA256 or not builtin.is_file():
             return None
-        text = BUILTIN_OVERLAY.read_text(encoding="utf-8")
+        text = builtin.read_text(encoding="utf-8")
     try:
-        return InfrastructureOverlay.model_validate(json.loads(text.lstrip("\ufeff")))
+        return model.model_validate(json.loads(text.lstrip("\ufeff")))
     except json.JSONDecodeError as exc:
-        errors.append(f"{OVERLAY_FILE} line {exc.lineno}, column {exc.colno}: invalid JSON ({exc.msg})")
+        errors.append(f"{name} line {exc.lineno}, column {exc.colno}: invalid JSON ({exc.msg})")
     except ValidationError as exc:
-        errors.extend(_cell_errors(OVERLAY_FILE, exc))
+        errors.extend(_cell_errors(name, exc))
     return None
 
 
@@ -236,7 +258,8 @@ def parse_tables(raw: Dict[str, str]) -> Tuple[Dict[str, list], List[str]]:
     errors: List[str] = []
     tables = {f: _parse_csv(f, raw[f], errors) for f in TABLES}
     tables["scenarios.json"] = _parse_scenarios(raw["scenarios.json"], errors)
-    tables[OVERLAY_FILE] = _parse_overlay(raw.get(OVERLAY_FILE), tables["workloads.csv"], errors)
+    for name in OVERLAYS:
+        tables[name] = _parse_overlay(name, raw.get(name), tables["workloads.csv"], errors)
     if errors:
         more = f"\n... and {len(errors) - MAX_REPORTED_ERRORS} more" if len(errors) > MAX_REPORTED_ERRORS else ""
         raise DatasetError(f"{len(errors)} problem(s) in the dataset:\n" + "\n".join(errors[:MAX_REPORTED_ERRORS]) + more)
@@ -304,6 +327,52 @@ def _cross_check(t: Dict[str, list]) -> List[str]:
             warn.append(f"{OVERLAY_FILE}: target {x} is not in recovery_targets.csv; ignored")
         for w in sorted(set(ov.identity.services) - wl):
             warn.append(f"{OVERLAY_FILE}: identity service {w} is not in workloads.csv; ignored")
+    topo = t.get(TOPOLOGY_FILE)
+    if topo is not None:
+        for l in topo.links:
+            for end in (l.a, l.b):
+                if end not in topo.nodes:
+                    warn.append(f"{TOPOLOGY_FILE}: link {l.link_id} ends at unknown node {end}; the link is unusable")
+        for x, node in sorted(topo.attachments.items()):
+            if node not in topo.nodes:
+                warn.append(f"{TOPOLOGY_FILE}: {x} attaches to unknown node {node}; transfers to it have no route")
+        if topo.dns_node and topo.dns_node not in topo.nodes:
+            warn.append(f"{TOPOLOGY_FILE}: dns_node {topo.dns_node} is not a node; DNS is never down")
+        for x in sorted(tids - set(topo.attachments)):
+            warn.append(f"{TOPOLOGY_FILE}: target {x} has no attachment; transfers to or from it use a direct link")
+    rmap = t.get(REPLICATION_FILE)
+    if rmap is not None:
+        pids = {p.recovery_point_id for p in t["recovery_points.csv"]}
+        unknown_points = sorted({r.recovery_point_id for r in rmap.replicas} - pids)
+        unknown_repos = sorted({x for r in rmap.replicas for x in (r.source_repository, r.destination_repository)} - tids)
+        if unknown_points:
+            warn.append(f"{REPLICATION_FILE}: {len(unknown_points)} replica(s) of unknown points (e.g. {unknown_points[0]}); ignored")
+        if unknown_repos:
+            warn.append(f"{REPLICATION_FILE}: unknown repositories {', '.join(unknown_repos)}; those replicas can't be used")
+    tp = t.get(THIRD_PARTY_FILE)
+    if tp is not None:
+        provs = {x.provider_id for x in tp.services}
+        for d in tp.dependencies:
+            if d.workload_id not in wl or d.provider_id not in provs:
+                warn.append(f"{THIRD_PARTY_FILE}: dependency {d.workload_id} -> {d.provider_id} names an unknown workload or provider; ignored")
+    biz = t.get(BUSINESS_FILE)
+    if biz is not None:
+        for w in sorted(set(biz.workloads) - wl):
+            warn.append(f"{BUSINESS_FILE}: workload {w} is not in workloads.csv; ignored")
+        for svc in biz.services:
+            for cap in svc.capabilities:
+                for w in cap.workloads:
+                    if w not in wl:
+                        warn.append(f"{BUSINESS_FILE}: {svc.service_id}/{cap.capability} names unknown workload {w}")
+    chains = t.get(CHAINS_FILE)
+    if chains is not None:
+        for ch in chains.chains:
+            ids = {m.recovery_point_id for m in ch.members}
+            if ch.workload_id not in wl:
+                warn.append(f"{CHAINS_FILE}: chain {ch.chain_id} names unknown workload {ch.workload_id}")
+            for m in ch.members:
+                if m.parent and m.parent not in ids:
+                    warn.append(f"{CHAINS_FILE}: {m.recovery_point_id} in {ch.chain_id} has parent {m.parent} outside the chain; it will be BROKEN")
 
     regions = {x.region for x in targets}
     types = {x.target_type for x in targets}
@@ -344,6 +413,11 @@ class Dataset:
     scenarios: Dict[str, Scenario]
     warnings: List[str] = field(default_factory=list)  # data-quality notes from parse_tables
     overlay: Optional[InfrastructureOverlay] = None  # synthetic infrastructure, if any applies
+    topology: Optional[NetworkTopology] = None
+    replication: Optional[ReplicationMap] = None
+    chains: Optional[BackupChains] = None
+    third_party: Optional[ThirdPartyServices] = None
+    business: Optional[BusinessImpact] = None
     _points_by_workload: Dict[str, List[RecoveryPoint]] = field(default_factory=dict, repr=False, init=False)
     _fingerprint: Optional[str] = field(default=None, repr=False, init=False)
 
@@ -359,8 +433,7 @@ class Dataset:
         """A copy with extra or replaced scenarios (custom scenarios, what-ifs, tests)."""
         merged = dict(self.scenarios)
         merged.update({s.scenario_id: s for s in scenarios})
-        return Dataset(self.workloads, self.policies, self.targets, self.jobs, self.recovery_points,
-                       self.dependencies, merged, self.warnings, self.overlay)
+        return replace(self, scenarios=merged)
 
     def points_for(self, workload_id: str) -> List[RecoveryPoint]:
         """Recovery points of one workload, newest first."""
@@ -399,7 +472,7 @@ def build_dataset(raw: Dict[str, str]) -> Dataset:
         dependencies=t["dependencies.csv"],
         scenarios={s.scenario_id: s for s in t["scenarios.json"]},
         warnings=warnings,
-        overlay=t[OVERLAY_FILE],
+        **{attr: t[name] for name, (attr, _m) in OVERLAYS.items()},
     )
 
 
@@ -414,7 +487,7 @@ def dataset_from_bundle(bundle) -> Dataset:
         dependencies=list(bundle.dependencies),
         scenarios={s.scenario_id: s for s in bundle.scenarios},
         warnings=list(getattr(bundle, "warnings", ())),
-        overlay=getattr(bundle, "overlay", None),
+        **{attr: getattr(bundle, attr, None) for attr, _m in OVERLAYS.values()},
     )
 
 
@@ -423,14 +496,14 @@ def _read_zip(path: Path) -> Dict[str, str]:
     with zipfile.ZipFile(path) as zf:
         for name in zf.namelist():
             base = name.rsplit("/", 1)[-1]
-            if base in DATA_FILES or base == OVERLAY_FILE:
+            if base in DATA_FILES or base in OVERLAYS:
                 raw[base] = zf.read(name).decode("utf-8-sig")
     return raw
 
 
 def _read_dir(path: Path) -> Dict[str, str]:
     raw: Dict[str, str] = {}
-    for base in DATA_FILES + (OVERLAY_FILE,):
+    for base in DATA_FILES + tuple(OVERLAYS):
         hits = sorted(path.rglob(base))
         if hits:
             raw[base] = hits[0].read_text(encoding="utf-8-sig")

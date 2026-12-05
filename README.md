@@ -109,6 +109,46 @@ Each output has a SHA-256 manifest, structured account/transaction rows, duplica
 - `GET /api/v1/audit`, `GET /api/v1/audit/verify`
 - `GET /api/v1/data-quality` — what the loader fixed or ignored in the dataset (references to missing records, unknown values); each simulation also lists the ones it touches in `data_warnings`
 
+### Resilience engine (fault domains, network, replication, backup chains)
+
+Synthetic overlays sit next to the organisers' files and never change them. Each is versioned, schema-validated and carries its provenance, and any dataset can ship its own copy:
+
+| File | What it adds | Without it |
+|---|---|---|
+| `infrastructure_overlay.json` | region > data centre > rack > host / SAN / repository > workload, clusters, compute, identity | placement from the scenario's own lists |
+| `network_topology.json` | switches, routers, firewalls, gateways, VPN, DNS; links with bandwidth, utilisation, latency, jitter, loss, MTU, availability, shared cable groups, preference, failover | direct links between targets |
+| `replication_map.json` | where each replicated point really went, when it completed, status and integrity | replica assumed on the DR target (A10), labelled as an assumption |
+| `backup_chains.json` | FULL / INCREMENTAL / LOG chains | every point's chain is `UNKNOWN` (reported, never treated as verified) |
+
+| `third_party_services.json` | external providers (payments, banking API, cloud identity, DNS, email, CDN, monitoring, notifications, certificates) and which workloads need them, with fallbacks | no external dependencies modelled |
+| `business_impact.json` | revenue per hour, maximum tolerable downtime, manual workarounds, business priority; business services as capabilities at MINIMUM_VIABLE / DEGRADED / FULLY_OPERATIONAL | no business layer |
+
+**Identity and secrets.** The infrastructure overlay's identity block covers credentials, break-glass, KMS and escrow, and the CA.
+- A break-glass credential is trusted only with two distinct authorisers, isolation from the primary vault, and no expiry; its use is reported as audit-logged and revoked after use.
+- Compromised or escalated credentials are never trusted.
+- A KMS outage or invalid keys block restores of encrypted workloads (`ENCRYPTION_KEYS_UNAVAILABLE`) unless the keys are escrowed.
+- Certificate or CA failures fail authentication checks for identity-dependent workloads.
+
+**Platform validation.** File-system, database, PostgreSQL, VM, Kubernetes and application validators each have their own checks. Every check is marked `simulated` unless a live validator ran, and a failed check is never a successful recovery.
+
+**Third-party services.** A provider outage gives `BLOCKED_EXTERNAL` (mandatory, no fallback) or `DEGRADED` (fallback provider, cached data, queued operations, degraded mode); full function returns at the provider's own estimate, and providers are never "restored" by us.
+
+**Business impact.** Each business service reports when it reaches MINIMUM_VIABLE, PARTIAL and FULLY_OPERATIONAL, plus downtime cost and maximum-tolerable-downtime breaches per workload, and a `business_impact` scheduling policy is available. More injectors:
+- `identity_failure:<KMS_OUTAGE|INVALID_ENCRYPTION_KEYS|CERTIFICATE_EXPIRED|CA_UNAVAILABLE|PRIVILEGE_ESCALATION|...>`
+- `provider_outage`, `api_timeout`, `provider_auth_failure`, `provider_dns_failure`, `provider_tls_error`, `regional_provider_outage`, `vendor_maintenance:<provider>=<minutes>`, `rate_limit`, `provider_degraded`, `data_inconsistency`
+- `validation_fail:<workload>=<check>`
+
+`python -m src.adapters.generate_overlays` regenerates the replication map and chain manifest deterministically (seed 42).
+
+**How it changes results.** A failure takes down only what it contains: a rack takes its hosts, SAN, repository and top-of-rack switch; the rest of the region keeps running. Transfers follow a resolved route (route policy, failover delay onto alternates) and share every link fairly. A replica counts only if replication completed before the incident and its integrity held. A broken chain makes a point unrestorable (rule T13). Dependencies have an operational class (A24): blocking ones gate going online, soft ones leave the workload `DEGRADED`, and an identity prerequisite can never be downgraded. Each result adds `fault_domains` (failed roots, propagation, common-mode risks), `network_assessment`, `replication_summary`, per-workload `route`, `replica`, `integrity_dimensions` (point, chain, repository and restore validation, kept separate) and `readiness`, and an ordered `events` log.
+
+**Reusable failure injectors** work as `condition_flags` on a request or as `failure_injections` in a scenario:
+- Network outages: `link_down`, `node_down`, `gateway_failure`, `vpn_failure`, `firewall_deny`, `routing_misconfig`, `mtu_mismatch`, `connection_timeout`, `tls_failure`, `region_partition:A|B`, `dns_outage`.
+- Network degradation: `bandwidth_reduction`, `saturation`, `latency_spike`, `jitter`, `packet_loss`, `intermittent`, `cross_region_congestion`, and timed `link_outage:<link>=<from>-<to>`.
+- Replication: `replication_lag`, `replication_failed`, `replica_corrupt`, `replication_credentials_unavailable`.
+- Backup chains: `chain_member_missing`, `chain_member_corrupt`, `log_gap`.
+- Infrastructure and dependencies: `component_down`, `dependency_class:<dependency>=<class>`.
+
 Any dataset in the organisers' 7-file format can be loaded with `RECOVERREADY_DATA_DIR` (folder or zip). A file that can't be used returns `422` with every bad cell named as file, row and column. Errors are always JSON with a `detail` field: `400` for a request that makes no sense, `404` for an unknown ID in the URL, `422` for schema failures or an unusable dataset, and `500` (with a reference, never a traceback) for anything unexpected. The extended scenarios SCN006–013 (see `docs/SCENARIO_CATALOG.md`) are only offered on the organisers' workload inventory.
 
 ## Tech stack

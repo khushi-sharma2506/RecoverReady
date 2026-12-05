@@ -79,7 +79,10 @@ def test_data_loaded_by_the_adapters_gives_the_same_answer(dataset):
         bundle = load_all_datasets()
     except DatasetLoadError as exc:
         pytest.skip(f"adapters can't find the unzipped data here (set RECOVERREADY_DATA_DIR): {exc}")
+    from src.engine.dataset import load_dataset
+
     req = SimulationRequest(scenario_id="SCN001")
-    a, b = run_engine(dataset_from_bundle(bundle), req).to_result(), run_engine(dataset, req).to_result()
+    same_source = load_dataset(bundle.source_dir)  # both loaders read the same files
+    a, b = run_engine(dataset_from_bundle(bundle), req).to_result(), run_engine(same_source, req).to_result()
     timeless = lambda r: r.model_dump(exclude={"schedule_stats": {"scheduler_execution_ms"}})  # wall-clock differs
     assert timeless(a) == timeless(b)
