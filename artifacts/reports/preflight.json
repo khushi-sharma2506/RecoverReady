@@ -1,0 +1,84 @@
+{
+  "generated_at": "2026-12-05T16:19:35.809261+00:00",
+  "passed": true,
+  "mandatory_passed": 10,
+  "mandatory_total": 10,
+  "advisory_warnings": [
+    "demo_video_link",
+    "presentation_deck"
+  ],
+  "checks": [
+    {
+      "name": "required_files",
+      "passed": true,
+      "mandatory": true,
+      "detail": "All present"
+    },
+    {
+      "name": "no_code_placeholders",
+      "passed": true,
+      "mandatory": true,
+      "detail": "Clean"
+    },
+    {
+      "name": "demo_video_link",
+      "passed": false,
+      "mandatory": false,
+      "detail": "Manual step pending: paste demo URL into artifacts/demo/DEMO.md"
+    },
+    {
+      "name": "presentation_deck",
+      "passed": false,
+      "mandatory": false,
+      "detail": "Manual step pending: create docs/CodeItOn_LT_Demo_UC02_Team06_2026.pptx"
+    },
+    {
+      "name": "organiser_datasets",
+      "passed": true,
+      "mandatory": true,
+      "detail": "20 workloads, 1499 RPs, 5 organiser scenarios"
+    },
+    {
+      "name": "extended_scenarios",
+      "passed": true,
+      "mandatory": true,
+      "detail": "5 organiser + 6 extended packs = 11 scenarios"
+    },
+    {
+      "name": "api_health",
+      "passed": true,
+      "mandatory": true,
+      "detail": "{'status': 'ok', 'simulation_only': True, 'watermark': 'RR-SYNTHETIC', 'datasets_loaded': True, 'workloads': 20, 'scenarios': 5, 'targets': 4, 'port': 8080}"
+    },
+    {
+      "name": "api_scenarios_catalog",
+      "passed": true,
+      "mandatory": true,
+      "detail": "total=11"
+    },
+    {
+      "name": "simulate_all_11_scenarios",
+      "passed": true,
+      "mandatory": true,
+      "detail": "All 11 scenarios simulated & plausibility-verified"
+    },
+    {
+      "name": "report_generation",
+      "passed": true,
+      "mandatory": true,
+      "detail": "sections=15"
+    },
+    {
+      "name": "controlled_restore_smoke",
+      "passed": true,
+      "mandatory": true,
+      "detail": "status=COMPLETED, hash_match=True"
+    },
+    {
+      "name": "audit_chain_verify",
+      "passed": true,
+      "mandatory": true,
+      "detail": "{'valid': True, 'checked_entries': 13, 'broken_at_seq': None, 'reason': 'OK', 'head_hash': '6966d32c3d763a9831d28c1200f4dcf9e67b3d4c3954408967f51758a59cdcee'}"
+    }
+  ]
+}

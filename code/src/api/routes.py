@@ -16,6 +16,7 @@ from src.adapters import (
     MockCmdbAdapter,
     MockTicketingAdapter,
     load_all_datasets,
+    load_extended_scenarios,
 )
 from src.engine import (
     Dataset,
@@ -94,6 +95,12 @@ def get_dataset() -> Dataset:
     return dataset_from_bundle(get_bundle())
 
 
+@lru_cache(maxsize=1)
+def get_catalog_dataset() -> Dataset:
+    """Dataset enriched with extended scenario packs (SCN006-SCN011)."""
+    return get_dataset().with_scenarios(*load_extended_scenarios())
+
+
 def _parse_role(x_role: Optional[str], default: Role = Role.BACKUP_ENGINEER) -> Role:
     if not x_role:
         return default
@@ -112,7 +119,9 @@ def _assess_restore(
 ) -> RestoreAssessment:
     """Approved-recovery-point guardrail: the engine's trust rules decide, same as the simulation."""
     try:
-        return assess_restore_point(get_dataset(), workload_id, recovery_point_id, scenario_id)
+        return assess_restore_point(
+            get_catalog_dataset(), workload_id, recovery_point_id, scenario_id
+        )
     except ValueError as exc:  # unknown IDs, or a point that belongs to another workload
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -180,10 +189,13 @@ def list_roles():
 
 
 @router.get("/scenarios")
-def list_scenarios():
+def list_scenarios(include_extended: bool = Query(default=False)):
     bundle = get_bundle()
     backup_adapter = MockBackupPlatformAdapter(bundle=bundle)
-    items = [s.model_dump(mode="json") for s in backup_adapter.list_scenarios()]
+    scenarios = list(backup_adapter.list_scenarios())
+    if include_extended:
+        scenarios.extend(load_extended_scenarios())
+    items = [s.model_dump(mode="json") for s in scenarios]
     return {"items": items, "total": len(items), "watermark": SYNTHETIC_WATERMARK}
 
 
@@ -214,7 +226,7 @@ def list_recovery_points(
 
     if scenario_id is not None:
         try:
-            points = classify_points_for_workload(get_dataset(), workload_id, scenario_id)
+            points = classify_points_for_workload(get_catalog_dataset(), workload_id, scenario_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
     else:
@@ -282,7 +294,7 @@ def _execute_and_persist_simulation(
         _raise_guardrail_http(exc)
 
     try:
-        dataset = get_dataset()
+        dataset = get_catalog_dataset()
         bundle = get_bundle()
     except FileNotFoundError as exc:
         raise HTTPException(
@@ -296,7 +308,7 @@ def _execute_and_persist_simulation(
 
     result = run.to_result()
     plans = report_plans(run)
-    scenario = bundle.get_scenario(request.scenario_id)
+    scenario = dataset.scenarios.get(request.scenario_id)
     deps = [d.model_dump(mode="json") for d in bundle.dependencies]
     restores = [
         r.model_dump(mode="json")
@@ -354,7 +366,7 @@ def run_what_if(
             workload_ids=request.workload_ids,
             seed=request.seed,
         )
-        baseline = run_engine(get_dataset(), baseline_req).to_result()
+        baseline = run_engine(get_catalog_dataset(), baseline_req).to_result()
 
     comparison = compare_results(baseline, modified)
     modified_with_diff = modified.model_copy(update={"comparison": comparison})
@@ -422,7 +434,9 @@ def run_controlled_restore(
             status_code=404, detail=f"Unknown target '{request.target_id}'."
         )
     scenario = (
-        bundle.get_scenario(request.scenario_id) if request.scenario_id else None
+        get_catalog_dataset().scenarios.get(request.scenario_id)
+        if request.scenario_id
+        else None
     )
     if request.scenario_id and scenario is None:
         raise HTTPException(
@@ -604,7 +618,11 @@ def approve_or_reject_restore(restore_id: str, approval: RestoreApprovalRequest)
     workload = bundle.get_workload(req.workload_id)
     rp = bundle.get_recovery_point(req.recovery_point_id)
     target = bundle.get_target(req.target_id)
-    scenario = bundle.get_scenario(req.scenario_id) if req.scenario_id else None
+    scenario = (
+        get_catalog_dataset().scenarios.get(req.scenario_id)
+        if req.scenario_id
+        else None
+    )
     if workload is None or rp is None or target is None:
         raise HTTPException(
             status_code=409,
@@ -685,7 +703,7 @@ def _ensure_reports(simulation_id: str) -> Dict[str, Any]:
     if rec is None:
         raise HTTPException(status_code=404, detail="Simulation not found.")
     bundle = get_bundle()
-    scenario = bundle.get_scenario(rec["scenario_id"])
+    scenario = get_catalog_dataset().scenarios.get(rec["scenario_id"])
     deps = [d.model_dump(mode="json") for d in bundle.dependencies]
     reports = generate_simulation_reports(
         rec["result"], scenario, rec["report_plans"], dependencies=deps

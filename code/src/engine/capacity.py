@@ -60,11 +60,21 @@ class CapacityLedger:
         self._jobs[target_id] += 1
 
 
-def recovery_volume_gb(workload: Workload, point: Optional[RecoveryPoint], a: Assumptions = DEFAULT_ASSUMPTIONS) -> float:
-    """A9: a full recovery moves the workload's whole data size; optionally the point's own size."""
-    if a.transfer_volume_basis == "backup_size" and point is not None:
-        return point.backup_size_gb
-    return workload.data_size_gb
+def recovery_volume_gb(
+    workload: Workload,
+    point: Optional[RecoveryPoint],
+    a: Assumptions = DEFAULT_ASSUMPTIONS,
+    scenario: Optional[Scenario] = None,
+) -> float:
+    """A9: a full recovery moves the workload's whole data size (or granular object fraction)."""
+    base = (
+        point.backup_size_gb
+        if (a.transfer_volume_basis == "backup_size" and point is not None)
+        else workload.data_size_gb
+    )
+    if scenario is not None and scenario.granular_volume_fraction is not None:
+        return max(0.1, round(base * scenario.granular_volume_fraction, 2))
+    return base
 
 
 def needs_clean_room(scenario: Scenario, a: Assumptions = DEFAULT_ASSUMPTIONS) -> bool:
@@ -163,7 +173,7 @@ def choose_target(
     forced_target_id: Optional[str] = None,
 ) -> TargetChoice:
     """Pick the eligible destination with the earliest estimated finish and reserve its space."""
-    volume = recovery_volume_gb(workload, decision.point, a)
+    volume = recovery_volume_gb(workload, decision.point, a, scenario)
     dt, dr = set(down_targets), set(down_regions)
     checks = [
         check_target(workload, t, scenario, volume, ledger, a, dt, dr, forced_target_id)

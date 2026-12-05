@@ -323,15 +323,27 @@ def execute_controlled_restore(
             bkp_db = backup_dir / "synthetic_db.sqlite3"
             dst_db = clean_dir / "synthetic_db.sqlite3"
             with closing(sqlite3.connect(src_db)) as conn:
+                conn.execute("PRAGMA foreign_keys = ON")
                 conn.execute(
-                    "CREATE TABLE accounts (id INTEGER PRIMARY KEY, customer TEXT NOT NULL, balance REAL NOT NULL)"
+                    "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"
+                )
+                conn.execute(
+                    "CREATE TABLE accounts (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), customer TEXT NOT NULL, balance REAL NOT NULL)"
                 )
                 conn.executemany(
-                    "INSERT INTO accounts VALUES (?, ?, ?)",
+                    "INSERT INTO customers VALUES (?, ?)",
                     [
-                        (1, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-01", 1000.0),
-                        (2, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-02", 2500.5),
-                        (3, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-03", 750.25),
+                        (1, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-01"),
+                        (2, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-02"),
+                        (3, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-03"),
+                    ],
+                )
+                conn.executemany(
+                    "INSERT INTO accounts VALUES (?, ?, ?, ?)",
+                    [
+                        (1, 1, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-01", 1000.0),
+                        (2, 2, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-02", 2500.5),
+                        (3, 3, f"{SYNTHETIC_WATERMARK}-{workload.workload_id}-03", 750.25),
                     ],
                 )
                 conn.commit()
@@ -344,9 +356,12 @@ def execute_controlled_restore(
             restored_rows = _rows(dst_db)
             restored_db_hash = _row_digest(restored_rows)
             with closing(sqlite3.connect(dst_db)) as d:
+                d.execute("PRAGMA foreign_keys = ON")
                 pragma = d.execute("PRAGMA integrity_check").fetchone()[0]
+                fk_violations = d.execute("PRAGMA foreign_key_check").fetchall()
             db_ok = (
                 pragma == "ok"
+                and len(fk_violations) == 0
                 and expected_db_hash == restored_db_hash
                 and len(expected_rows) == len(restored_rows)
             )
@@ -354,6 +369,7 @@ def execute_controlled_restore(
                 "applicable": True,
                 "platform": workload.platform,
                 "integrity_check": pragma,
+                "foreign_key_violations": len(fk_violations),
                 "expected_row_count": len(expected_rows),
                 "restored_row_count": len(restored_rows),
                 "expected_rows_sha256": expected_db_hash,
@@ -361,7 +377,7 @@ def execute_controlled_restore(
                 "passed": db_ok,
             }
             logs.append(
-                f"Database consistency check ({workload.platform}): PRAGMA integrity_check={pragma}, rows={len(restored_rows)}/{len(expected_rows)}, passed={db_ok}."
+                f"Database consistency check ({workload.platform}): PRAGMA integrity_check={pragma}, fk_violations={len(fk_violations)}, rows={len(restored_rows)}/{len(expected_rows)}, passed={db_ok}."
             )
 
         service_health = {

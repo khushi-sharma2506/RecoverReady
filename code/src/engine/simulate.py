@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import networkx as nx
@@ -56,6 +58,7 @@ from .rto_rpo import (
     RpoEstimate,
     ScheduledRecovery,
     estimate_rpo,
+    exceed_target_probability,
     monte_carlo,
     schedule,
     structural_exposure_minutes,
@@ -64,6 +67,7 @@ from .rto_rpo import (
     worst,
 )
 from .trust import Selection, classify_workload_points, select_recovery_point
+from .validate import validate_simulation_result
 
 Request = Union[SimulationRequest, WhatIfRequest]
 
@@ -145,6 +149,7 @@ class WorkloadOutcome:
     verdict: Verdict
     p50: Optional[float]
     p90: Optional[float]
+    exceed_prob: Optional[float]
     blocker: Optional[str]
     blocker_detail: Optional[str]
     policy_exposure_minutes: Optional[float]
@@ -155,10 +160,15 @@ class WorkloadOutcome:
     actions: List[str]
     trace: List[str]
     assumptions: Assumptions = DEFAULT_ASSUMPTIONS
+    scenario: Optional[Scenario] = None
 
     def to_plan(self) -> WorkloadRecoveryPlan:
         sel = self.selection.selected
-        breakdown = to_breakdown(self.scheduled.components, self.p50 or 0.0, self.p90 or 0.0) if self.scheduled else None
+        breakdown = (
+            to_breakdown(self.scheduled.components, self.p50 or 0.0, self.p90 or 0.0, self.exceed_prob)
+            if self.scheduled
+            else None
+        )
         rejected_source = (
             self.selection.skipped_newer
             if sel is not None
@@ -188,26 +198,32 @@ class WorkloadOutcome:
             else []
         )
         volume_gb = (
-            round(recovery_volume_gb(self.workload, sel.point if sel else None, self.assumptions), 2)
+            round(recovery_volume_gb(self.workload, sel.point if sel else None, self.assumptions, self.scenario), 2)
             if self.scheduled is not None
             else None
         )
+        rpo_est = round(self.rpo.data_loss_minutes, 1) if self.rpo.data_loss_minutes is not None else None
+        rpo_var = round(rpo_est - self.workload.rpo_minutes, 1) if rpo_est is not None else None
         kwargs = dict(
             workload_id=self.workload.workload_id,
             workload_name=self.workload.workload_name,
             wave=self.wave,
+            incident_timestamp=self.scenario.incident_time if self.scenario else None,
             selected_recovery_point_id=sel.point_id if sel else None,
             selected_recovery_point_time=sel.recoverable_time if sel else None,
+            selected_point_trust_state=sel.state if sel else None,
+            selection_reason=self.selection.trace[-1] if self.selection.trace else None,
             selected_target_id=self.choice.target.target_id if self.choice and self.choice.target else None,
-            rpo_estimated_minutes=round(self.rpo.data_loss_minutes, 2) if self.rpo.data_loss_minutes is not None else None,
+            rpo_estimated_minutes=rpo_est,
             rpo_objective_minutes=self.workload.rpo_minutes,
+            rpo_variance_minutes=rpo_var,
             rto_objective_minutes=self.workload.rto_minutes,
             rpo_verdict=self.rpo_verdict,
             rto_verdict=self.rto_verdict,
-            restore_start_minutes=round(self.scheduled.restore_start, 2) if self.scheduled else None,
-            restore_finish_minutes=round(self.scheduled.restore_finish, 2) if self.scheduled else None,
-            online_minutes=round(self.scheduled.online, 2) if self.scheduled else None,
-            effective_bandwidth_mbps=round(self.scheduled.effective_mbps, 2) if self.scheduled else None,
+            restore_start_minutes=round(self.scheduled.restore_start, 1) if self.scheduled else None,
+            restore_finish_minutes=round(self.scheduled.restore_finish, 1) if self.scheduled else None,
+            online_minutes=round(self.scheduled.online, 1) if self.scheduled else None,
+            effective_bandwidth_mbps=round(self.scheduled.effective_mbps, 1) if self.scheduled else None,
             transfer_volume_gb=volume_gb,
             required_capacity_gb=round(volume_gb * self.assumptions.capacity_headroom, 2) if volume_gb is not None else None,
             verdict=self.verdict,
@@ -239,29 +255,102 @@ class EngineRun:
     assumptions: Assumptions = DEFAULT_ASSUMPTIONS
     graph: Optional[nx.DiGraph] = None  # dependencies among this run's workloads
     target_utilization: List[Dict[str, object]] = field(default_factory=list)
+    random_seed: int = 42
+    indirectly_affected_count: int = 0
+    validation_warnings: List[str] = field(default_factory=list)
 
     @property
     def simulation_id(self) -> str:
         return f"SIM-{self.inputs_hash[:8].upper()}"
 
     def to_result(self) -> SimulationResult:
-        return SimulationResult(
+        plans = [o.to_plan() for o in self.outcomes.values()]
+        met = sum(1 for p in plans if p.verdict == Verdict.MET)
+        at_risk = sum(1 for p in plans if p.verdict == Verdict.AT_RISK)
+        failed = sum(1 for p in plans if p.verdict == Verdict.FAILED)
+        blocked = sum(1 for p in plans if p.verdict == Verdict.BLOCKED)
+        recovered = len(plans) - blocked
+
+        rpo_vals = [p.rpo_estimated_minutes for p in plans if p.rpo_estimated_minutes is not None]
+        rto_vals = [p.online_minutes for p in plans if p.online_minutes is not None and p.verdict != Verdict.BLOCKED]
+        tier1_rto_vals = [
+            p.online_minutes
+            for wid, o in self.outcomes.items()
+            for p in [o.to_plan()]
+            if o.workload.criticality == "Tier-1" and p.online_minutes is not None and p.verdict != Verdict.BLOCKED
+        ]
+
+        app_rpo_summary = {
+            "worst_case_rpo_minutes": max(rpo_vals) if rpo_vals else None,
+            "min_rpo_minutes": min(rpo_vals) if rpo_vals else None,
+            "rpo_met_count": sum(1 for p in plans if p.rpo_verdict == Verdict.MET),
+            "rpo_at_risk_count": sum(1 for p in plans if p.rpo_verdict == Verdict.AT_RISK),
+            "rpo_failed_count": sum(1 for p in plans if p.rpo_verdict == Verdict.FAILED),
+            "rpo_blocked_count": sum(1 for p in plans if p.rpo_verdict == Verdict.BLOCKED),
+        }
+        app_rto_summary = {
+            "makespan_minutes": max(rto_vals) if rto_vals else None,
+            "critical_path_minutes": round(self.critical_path_minutes, 1),
+            "worst_tier1_rto_minutes": max(tier1_rto_vals) if tier1_rto_vals else None,
+            "rto_met_count": sum(1 for p in plans if p.rto_verdict == Verdict.MET),
+            "rto_at_risk_count": sum(1 for p in plans if p.rto_verdict == Verdict.AT_RISK),
+            "rto_failed_count": sum(1 for p in plans if p.rto_verdict == Verdict.FAILED),
+            "rto_blocked_count": sum(1 for p in plans if p.rto_verdict == Verdict.BLOCKED),
+            "aggregation_note": "Makespan equals maximum chain completion time (not an average).",
+        }
+
+        res = SimulationResult(
             simulation_id=self.simulation_id,
             inputs_hash=self.inputs_hash,
             scenario_id=self.scenario.scenario_id,
             scenario_name=self.scenario.scenario_name,
+            incident_timestamp=self.scenario.incident_time,
+            random_seed=self.random_seed,
             overall_verdict=self.overall_verdict,
+            affected_workload_count=len(plans),
+            directly_affected_count=len(plans),
+            indirectly_affected_count=self.indirectly_affected_count,
+            recovered_count=recovered,
+            met_count=met,
+            at_risk_count=at_risk,
+            failed_count=failed,
+            blocked_count=blocked,
             circular_dependencies=self.cycles,
             recovery_waves=self.waves,
             critical_path=self.critical_path,
-            critical_path_minutes=round(self.critical_path_minutes, 2),
-            workload_plans=[o.to_plan() for o in self.outcomes.values()],
+            critical_path_minutes=round(self.critical_path_minutes, 1),
+            workload_plans=plans,
             target_utilization=list(self.target_utilization),
+            application_rpo_summary=app_rpo_summary,
+            application_rto_summary=app_rto_summary,
             bottleneck_summary=self.bottleneck_summary,
             corrective_actions=self.corrective_actions,
             assumptions=self.assumptions.as_dict(),
+            measured_parameters=[
+                "workload.data_size_gb",
+                "workload.rpo_minutes",
+                "workload.rto_minutes",
+                "policy.interval_hours",
+                "policy.retention_days",
+                "target.available_tb",
+                "target.bandwidth_mbps",
+                "target.concurrent_recoveries",
+                "recovery_point.created_time",
+                "backup_job.start_time",
+            ],
+            estimated_parameters=[
+                "rto_breakdown.queue_minutes (discrete-event contention model)",
+                "rto_breakdown.retrieve_minutes (A2)",
+                "rto_breakdown.transfer_minutes (A1 network efficiency)",
+                "rto_breakdown.restore_minutes (A3 platform restore profile)",
+                "rto_breakdown.validate_minutes (A4 validation duration)",
+                "rto_breakdown.p50_minutes / p90_minutes (A7/A8 Monte Carlo modeled range)",
+            ],
+            plausibility_passed=len(self.validation_warnings) == 0,
+            validation_warnings=list(self.validation_warnings),
             simulation_only=True,
         )
+        return res
 
 
 def inputs_hash(dataset: Dataset, request: Request, a: Assumptions) -> str:
@@ -283,11 +372,103 @@ def _objectives(w: Workload, request: Request) -> Workload:
     return w.model_copy(update=upd) if upd else w
 
 
+def _expand_synthetic_scale(dataset: Dataset, scenario: Scenario, seed: int) -> Tuple[Dataset, List[str]]:
+    """Deterministically generate labelled synthetic workloads for mass concurrent stress runs."""
+    count = scenario.synthetic_scale_count
+    if count <= 0:
+        return dataset, []
+    from src.models import BackupJob as ModelBackupJob, BackupPolicy
+
+    rng = random.Random(seed)
+    base_wls = list(dataset.workloads.values())
+    target_ids = sorted(dataset.targets.keys())
+    workloads = dict(dataset.workloads)
+    policies = dict(dataset.policies)
+    jobs = dict(dataset.jobs)
+    rps = list(dataset.recovery_points)
+    added_ids: List[str] = []
+
+    for idx in range(1, count + 1):
+        tmpl = base_wls[(idx - 1) % len(base_wls)]
+        wid = f"SYN-W{idx:04d}"
+        pid = f"SYN-P{idx:04d}"
+        jid = f"SYN-J{idx:04d}"
+        rpid = f"SYN-R{idx:04d}"
+        tid = target_ids[idx % len(target_ids)]
+        tier = rng.choice(["Tier-1", "Tier-2", "Tier-3"])
+        size_gb = float(rng.choice([25, 50, 100, 150, 200, 300]))
+        workloads[wid] = tmpl.model_copy(
+            update={
+                "workload_id": wid,
+                "workload_name": f"Synthetic Stress Workload {idx:04d}",
+                "criticality": tier,
+                "data_size_gb": size_gb,
+                "rpo_minutes": 60 if tier == "Tier-1" else 240,
+                "rto_minutes": 180 if tier == "Tier-1" else 480,
+            }
+        )
+        base_pol = dataset.policies.get(tmpl.workload_id)
+        if base_pol is not None:
+            policies[wid] = BackupPolicy(
+                **{
+                    **base_pol.model_dump(),
+                    "policy_id": pid,
+                    "workload_id": wid,
+                    "immutability_enabled": True,
+                }
+            )
+        end_ts = scenario.incident_time - timedelta(minutes=rng.randint(15, 90))
+        start_ts = end_ts - timedelta(minutes=15)
+        jobs[jid] = ModelBackupJob(
+            job_id=jid,
+            workload_id=wid,
+            policy_id=pid,
+            start_time=start_ts,
+            end_time=end_ts,
+            status="SUCCESS",
+            backup_type="Incremental",
+            backup_size_gb=round(size_gb * 0.1, 2),
+            duration_minutes=15.0,
+            target_id=tid,
+            error_code=None,
+        )
+        rps.append(
+            RecoveryPoint(
+                recovery_point_id=rpid,
+                workload_id=wid,
+                job_id=jid,
+                created_time=end_ts,
+                backup_type="Incremental",
+                backup_size_gb=round(size_gb * 0.1, 2),
+                integrity_status="VERIFIED",
+                malware_scan_status="CLEAN",
+                immutable=True,
+                replicated=True,
+                isolated_copy=False,
+            )
+        )
+        added_ids.append(wid)
+
+    expanded = Dataset(
+        workloads=workloads,
+        policies=policies,
+        targets=dict(dataset.targets),
+        jobs=jobs,
+        recovery_points=rps,
+        dependencies=list(dataset.dependencies),
+        scenarios=dict(dataset.scenarios),
+    )
+    return expanded, added_ids
+
+
 def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumptions] = None) -> EngineRun:
     a = assumptions or DEFAULT_ASSUMPTIONS
     if request.scenario_id not in dataset.scenarios:
         raise ValueError(f"Unknown scenario '{request.scenario_id}'")
     scenario = dataset.scenarios[request.scenario_id]
+    extra_ids: List[str] = []
+    if scenario.synthetic_scale_count > 0 and not request.workload_ids:
+        dataset, extra_ids = _expand_synthetic_scale(dataset, scenario, request.seed)
     if isinstance(request, WhatIfRequest):
         scn_updates: Dict[str, object] = {}
         if request.unavailable_regions_override is not None:
@@ -300,7 +481,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
                 a = a.with_overrides(clean_room_scenario_types=())
         if scn_updates:
             scenario = scenario.model_copy(update=scn_updates)
-    run_ids = list(request.workload_ids or scenario.affected_workloads)
+    run_ids = list(request.workload_ids or (list(scenario.affected_workloads) + extra_ids))
     unknown = [w for w in run_ids if w not in dataset.workloads]
     if unknown:
         raise ValueError(f"Unknown workload(s): {unknown}")
@@ -319,6 +500,9 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
     if isinstance(request, WhatIfRequest) and request.break_cycle_edge:
         removed.append(parse_edge(request.break_cycle_edge, dataset.dependencies))
     targets = apply_target_overrides(dataset.targets, request)
+    for tid, tb in scenario.target_capacity_overrides_tb.items():
+        if tid in targets:
+            targets[tid] = targets[tid].model_copy(update={"available_tb": tb})
     for tid, tb in cond.available_tb.items():
         if tid not in targets:
             raise ValueError(f"Unknown target '{tid}' in available_tb flag")
@@ -402,7 +586,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             source_bandwidth_mbps=float(targets[src.target_id].bandwidth_mbps),
             source_type=targets[src.target_id].target_type,
             platform=workloads[wid].platform,
-            volume_gb=recovery_volume_gb(workloads[wid], sel.selected.point, a),
+            volume_gb=recovery_volume_gb(workloads[wid], sel.selected.point, a, scenario),
             priority=priority(wid),
             tier=workloads[wid].criticality,
         ))
@@ -422,9 +606,12 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         choice = choices.get(wid)
         sch = scheduled.get(wid) if wid not in blockers else None
         rpo = estimate_rpo(sel.selected.recoverable_time if sel.selected else None, scenario.incident_time, w.rpo_minutes, a)
-        p50 = p90 = None
+        p50 = p90 = exceed_prob = None
         if sch is not None:
             p50, p90 = monte_carlo(sch.components, a.monte_carlo_runs, a.monte_carlo_jitter, request.seed, wid)
+            exceed_prob = exceed_target_probability(
+                sch.components, w.rto_minutes, a.monte_carlo_runs, a.monte_carlo_jitter, request.seed, wid
+            )
             rto_verdict = verdict_for(sch.components.total, w.rto_minutes, a, p90)
         else:
             rto_verdict = Verdict.BLOCKED
@@ -448,7 +635,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         share_fraction = (sch.share_mbps / target.bandwidth_mbps) if sch and target else 1.0
         actions = explain.corrective_actions(
             w, policy, sel, rpo, sch.components if sch else None, rto_verdict, target,
-            recovery_volume_gb(w, sel.selected.point if sel.selected else None, a), share_fraction,
+            recovery_volume_gb(w, sel.selected.point if sel.selected else None, a, scenario), share_fraction,
             skipped_loss, blocker, a,
         )
         if blocker == "CIRCULAR_DEPENDENCY":
@@ -491,11 +678,16 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
                      if not blocker else f"VERDICT {verdict.value}")
 
         outcomes[wid] = WorkloadOutcome(
-            w, wave_map.get(wid, 0), sel, choice, sch, rpo, rpo.verdict, rto_verdict, verdict, p50, p90,
-            blocker, detail, exposure, flagged, bottleneck, " ".join(parts), impact, actions, trace, a,
+            w, wave_map.get(wid, 0), sel, choice, sch, rpo, rpo.verdict, rto_verdict, verdict, p50, p90, exceed_prob,
+            blocker, detail, exposure, flagged, bottleneck, " ".join(parts), impact, actions, trace, a, scenario,
         )
 
     # 6. run-level views
+    indirect_downstream: Set[str] = set()
+    for wid in run_ids:
+        indirect_downstream |= dependents(estate, wid)
+    indirectly_affected_count = len(indirect_downstream - run_set)
+
     durations = {wid: o.scheduled.components.total - o.scheduled.components.dep_wait
                  for wid, o in outcomes.items() if o.scheduled is not None}
     path, path_minutes = critical_path(graph, durations)
@@ -530,7 +722,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         summary = "No recovery could be scheduled: every workload is blocked."
     else:
         t = targets[hot.target_id]
-        vol = sum(recovery_volume_gb(outcomes[w].workload, None, a) for w in hot.workloads)
+        vol = sum(recovery_volume_gb(outcomes[w].workload, None, a, scenario) for w in hot.workloads)
         last = max(outcomes[w].scheduled.restore_finish for w in hot.workloads)
         summary = (
             f"{t.target_name} ({t.target_id}) is the bottleneck: {len(hot.workloads)} recoveries ({vol:,.0f} GB) "
@@ -544,7 +736,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
             if act not in actions:
                 actions.append(act)
 
-    return EngineRun(
+    run = EngineRun(
         scenario=scenario,
         inputs_hash=inputs_hash(dataset, request, a),
         outcomes=outcomes,
@@ -558,7 +750,14 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         assumptions=a,
         graph=graph,
         target_utilization=target_utilization,
+        random_seed=request.seed,
+        indirectly_affected_count=indirectly_affected_count,
     )
+    run.validation_warnings = validate_simulation_result(
+        run.to_result(),
+        capacity_by_target_gb={tid: t.available_tb * 1000.0 for tid, t in targets.items()},
+    )
+    return run
 
 
 def explain_severity(v: Verdict) -> int:

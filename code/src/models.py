@@ -112,6 +112,8 @@ class Scenario(BaseModel):
     scenario_name: str
     description: str
     scenario_type: str
+    canonical_type: Optional[str] = None
+    source: str = "organiser"
     incident_time: datetime
     compromise_start_time: Optional[datetime] = None
     affected_workloads: List[str] = Field(default_factory=list)
@@ -121,6 +123,9 @@ class Scenario(BaseModel):
     require_immutable: bool = False
     require_verified_integrity: bool = False
     require_clean_malware_scan: bool = False
+    granular_volume_fraction: Optional[float] = None
+    target_capacity_overrides_tb: Dict[str, float] = Field(default_factory=dict)
+    synthetic_scale_count: int = 0
 
 
 class RtoBreakdown(BaseModel):
@@ -133,6 +138,7 @@ class RtoBreakdown(BaseModel):
     total_minutes: float = 0.0
     p50_minutes: float = 0.0
     p90_minutes: float = 0.0
+    exceed_target_probability: Optional[float] = None
     measured_fields: List[str] = Field(default_factory=list)
 
 
@@ -163,11 +169,16 @@ class WorkloadRecoveryPlan(BaseModel):
     workload_id: str
     workload_name: str
     wave: int
+    incident_timestamp: Optional[datetime] = None
     selected_recovery_point_id: Optional[str] = None
     selected_recovery_point_time: Optional[datetime] = None
+    selected_point_trust_state: Optional[TrustState] = None
+    selection_reason: Optional[str] = None
+    timestamp_assumption: str = "job.start_time used as conservative data-consistent timestamp (A0)"
     selected_target_id: Optional[str] = None
     rpo_estimated_minutes: Optional[float] = None
     rpo_objective_minutes: Optional[int] = None
+    rpo_variance_minutes: Optional[float] = None
     rto_objective_minutes: Optional[int] = None
     rpo_verdict: Optional[Verdict] = None
     rto_verdict: Optional[Verdict] = None
@@ -225,16 +236,32 @@ class SimulationResult(BaseModel):
     inputs_hash: str
     scenario_id: str
     scenario_name: Optional[str] = None
+    incident_timestamp: Optional[datetime] = None
+    random_seed: int = 42
     overall_verdict: Verdict
+    affected_workload_count: int = 0
+    directly_affected_count: int = 0
+    indirectly_affected_count: int = 0
+    recovered_count: int = 0
+    met_count: int = 0
+    at_risk_count: int = 0
+    failed_count: int = 0
+    blocked_count: int = 0
     circular_dependencies: List[List[str]] = Field(default_factory=list)
     recovery_waves: Dict[int, List[str]] = Field(default_factory=dict)
     critical_path: List[str] = Field(default_factory=list)
     critical_path_minutes: Optional[float] = None
     workload_plans: List[WorkloadRecoveryPlan] = Field(default_factory=list)
     target_utilization: List[Dict[str, Any]] = Field(default_factory=list)
+    application_rpo_summary: Dict[str, Any] = Field(default_factory=dict)
+    application_rto_summary: Dict[str, Any] = Field(default_factory=dict)
     bottleneck_summary: str
     corrective_actions: List[str] = Field(default_factory=list)
     assumptions: Dict[str, Any] = Field(default_factory=dict)
+    measured_parameters: List[str] = Field(default_factory=list)
+    estimated_parameters: List[str] = Field(default_factory=list)
+    plausibility_passed: bool = True
+    validation_warnings: List[str] = Field(default_factory=list)
     comparison: Optional[WhatIfComparison] = None
     simulation_only: bool = True
 
