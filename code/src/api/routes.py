@@ -20,6 +20,8 @@ from src.adapters import (
 )
 from src.engine import (
     Dataset,
+    RestoreAssessment,
+    assess_restore_point,
     classify_points_for_workload,
     compare_results,
     dataset_from_bundle,
@@ -30,6 +32,7 @@ from src.guardrails import (
     GuardrailViolationError,
     HashChainedAuditLog,
     Permission,
+    ROLE_PERMISSIONS,
     SYNTHETIC_WATERMARK,
     authorize,
     enforce_simulation_only,
@@ -46,7 +49,7 @@ from src.models import (
 )
 from src.persistence import RecoverReadyStore
 from src.reporting import generate_simulation_reports
-from src.sandbox import execute_controlled_restore
+from src.sandbox import blocked_restore_evidence, execute_controlled_restore
 
 router = APIRouter(prefix="/api/v1", tags=["RecoverReady"])
 
@@ -111,6 +114,28 @@ def _raise_guardrail_http(exc: GuardrailViolationError) -> None:
     raise HTTPException(status_code=403, detail=str(exc))
 
 
+def _assess_restore(
+    workload_id: str, recovery_point_id: str, scenario_id: Optional[str]
+) -> RestoreAssessment:
+    """Approved-recovery-point guardrail: the engine's trust rules decide, same as the simulation."""
+    try:
+        return assess_restore_point(
+            get_catalog_dataset(), workload_id, recovery_point_id, scenario_id
+        )
+    except ValueError as exc:  # unknown IDs, or a point that belongs to another workload
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _point_trust(assessment: RestoreAssessment) -> Dict[str, Any]:
+    return {
+        "approved": assessment.approved,
+        "trust_state": assessment.trust_state.value,
+        "rule_trace": list(assessment.reasons),
+        "usable_copy_targets": list(assessment.usable_copy_targets),
+        "copy_issues": list(assessment.copy_issues),
+    }
+
+
 @router.get("/workloads")
 def list_workloads():
     bundle = get_bundle()
@@ -149,6 +174,18 @@ def list_workloads():
             }
         )
     return {"items": items, "total": len(items), "watermark": SYNTHETIC_WATERMARK}
+
+
+@router.get("/roles")
+def list_roles():
+    """Role -> permission matrix, so clients can show who may do what. The server still enforces it."""
+    return {
+        "roles": [
+            {"role": role.value, "permissions": sorted(p.value for p in perms)}
+            for role, perms in ROLE_PERMISSIONS.items()
+        ],
+        "four_eyes": "A controlled restore needs an approver who is not the requester.",
+    }
 
 
 @router.get("/scenarios")
@@ -405,6 +442,9 @@ def run_controlled_restore(
         raise HTTPException(
             status_code=400, detail=f"Unknown scenario '{request.scenario_id}'."
         )
+    assessment = _assess_restore(
+        request.workload_id, request.recovery_point_id, request.scenario_id
+    )
 
     # Two-step workflow: create PENDING_APPROVAL record when requested without immediate execution
     if not request.execute_immediately and not request.approved_by:
@@ -421,6 +461,24 @@ def run_controlled_restore(
             _raise_guardrail_http(exc)
 
         rid = f"RST-{uuid.uuid4().hex[:8].upper()}"
+        if not assessment.approved:
+            refused = blocked_restore_evidence(
+                request,
+                restore_id=rid,
+                reason=assessment.blocked_reason or "not an approved recovery point",
+                logs=[f"Restore request {rid} refused before approval: not an approved recovery point."],
+                audit_log=audit,
+                action="RECOVERY_POINT_GUARDRAIL",
+                extra_checks={"point_trust": _point_trust(assessment)},
+            )
+            get_store().save_restore(
+                request=request,
+                evidence=refused,
+                validation=refused.checks,
+                idempotency_key=idem,
+            )
+            _sync_audit()
+            return refused
         ticket = get_ticketing_adapter().create_ticket(
             title=f"Controlled Restore Request for {workload.workload_id}",
             workload_id=workload.workload_id,
@@ -469,6 +527,8 @@ def run_controlled_restore(
             scenario=scenario,
             approver_role=Role.RECOVERY_APPROVER,
             audit_log=audit,
+            point_block_reason=assessment.blocked_reason,
+            point_trust=_point_trust(assessment),
         )
     except GuardrailViolationError as exc:
         _sync_audit()
@@ -526,7 +586,7 @@ def approve_or_reject_restore(restore_id: str, approval: RestoreApprovalRequest)
         _sync_audit()
         _raise_guardrail_http(exc)
 
-    decision = approval.decision.strip().upper()
+    decision = approval.decision  # validated: exactly APPROVE or REJECT
     if decision == "REJECT":
         entry = audit.append(
             actor=approval.approved_by,
@@ -563,7 +623,12 @@ def approve_or_reject_restore(restore_id: str, approval: RestoreApprovalRequest)
         if req.scenario_id
         else None
     )
-    assert workload and rp and target
+    if workload is None or rp is None or target is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Restore '{restore_id}' refers to a workload, recovery point or target that no longer exists.",
+        )
+    assessment = _assess_restore(req.workload_id, req.recovery_point_id, req.scenario_id)
 
     try:
         evidence, validation = execute_controlled_restore(
@@ -575,6 +640,8 @@ def approve_or_reject_restore(restore_id: str, approval: RestoreApprovalRequest)
             approver_role=approval.approver_role,
             audit_log=audit,
             restore_id=restore_id,
+            point_block_reason=assessment.blocked_reason,
+            point_trust=_point_trust(assessment),
         )
     except GuardrailViolationError as exc:
         _sync_audit()

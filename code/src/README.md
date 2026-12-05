@@ -1,7 +1,7 @@
 # RecoverReady Source Modules (`code/src/`)
 
 - `models.py`: Shared Pydantic v2 request/response and domain models.
-- `main.py`: FastAPI entrypoint, CORS, `/health`, OpenAPI `/docs`, and compiled UI static serving.
+- `main.py`: FastAPI entrypoint, security headers (CSP, nosniff, frame denial), opt-in CORS via `RECOVERREADY_CORS_ORIGINS`, `/health`, OpenAPI `/docs`, and static UI serving from `ui/`.
 - `persistence.py`: Thread-safe SQLite store for simulation runs, reports, restore evidence, and audit events.
 - `adapters/`: Synthetic 7-file loader (`DatasetBundle`) and allowlist-enforced mock REST adapters (`BackupPlatformAdapter`, `CmdbAdapter`, `TicketingAdapter`).
 - `api/`: Versioned `/api/v1/*` FastAPI routes connecting adapters, engine, guardrails, sandbox, reporting, and persistence.

@@ -28,12 +28,12 @@ RecoverReady ingests synthetic inventory, backup policies, job histories, recove
 - **What-If Comparison Engine:** Compares baseline vs modified bandwidth, concurrency slots, clean-room capacity, scheduling policy, RPO/RTO targets, or broken cycle edges.
 - **Isolated Controlled Restore Sandbox:** Enforces four-eyes approval (`requested_by != approved_by`), restores synthetic file and SQLite database payloads inside an isolated temporary clean-room (with Restic CLI support when available), and verifies SHA-256 manifests and DB row integrity.
 - **15-Section Reports & Audit Trail:** Generates downloadable JSON, HTML, and Markdown reports persisted in SQLite alongside a SHA-256 hash-chained audit log.
-- **Interactive Enterprise Dashboard:** 9-screen React + TypeScript UI featuring Recharts analytics, Gantt-style schedule breakdown, and React Flow dependency exploration.
+- **Interactive Dashboard:** 7 role-aware pages (estate, simulator, what-if lab, backup trust, dependencies, controlled restore, reports and audit). Objective-versus-estimate charts for RPO and RTO with deviations and reasons, a recovery timeline, a dependency graph, and a table view behind every chart. Plain HTML, CSS and ES modules served under a strict Content Security Policy: no build step and no third-party JavaScript.
 
 ## Architecture
 See [artifacts/arch/architecture.svg](artifacts/arch/architecture.svg) and [artifacts/arch/ARCHITECTURE.md](artifacts/arch/ARCHITECTURE.md).
 
-The FastAPI backend (`code/src/main.py`, `code/src/api/routes.py`) serves both the compiled React frontend (`code/src/ui/dist/`) and the `/api/v1/*` REST endpoints on `0.0.0.0:8080`. It coordinates data loading (`code/src/adapters/`), deterministic simulation (`code/src/engine/`), security guardrails (`code/src/guardrails/`), isolated sandbox execution (`code/src/sandbox/`), 15-section reporting (`code/src/reporting/`), and SQLite persistence (`code/src/persistence.py`).
+The FastAPI backend (`code/src/main.py`, `code/src/api/routes.py`) serves both the static frontend (`code/src/ui/`: plain HTML, CSS and ES modules, no build step) and the `/api/v1/*` REST endpoints on `0.0.0.0:8080`. It coordinates data loading (`code/src/adapters/`), deterministic simulation (`code/src/engine/`), security guardrails (`code/src/guardrails/`), isolated sandbox execution (`code/src/sandbox/`), 15-section reporting (`code/src/reporting/`), and SQLite persistence (`code/src/persistence.py`).
 
 ### Repository Structure
 - `code/src/models.py` — Shared Pydantic v2 schemas and enums
@@ -44,7 +44,7 @@ The FastAPI backend (`code/src/main.py`, `code/src/api/routes.py`) serves both t
 - `code/src/sandbox/` — Isolated synthetic restore sandbox and SHA-256 / DB integrity validation
 - `code/src/reporting/` — Single-workload and 15-section multi-workload report generators (JSON, HTML, Markdown)
 - `code/src/persistence.py` — SQLite persistence for simulations, reports, restores, and audit events
-- `code/src/ui/` — React + TypeScript + Vite + React Flow + Recharts dashboard
+- `code/src/ui/` — Static dashboard: `index.html`, `assets/css/app.css`, `assets/js/` (router, API client, SVG charts, one module per page)
 - `code/test/` — Offline unit, property, and E2E API test suites
 - `docs/Data and FAQs/` — Organiser-provided synthetic datasets (`data.zip` / `data/`) and FAQ
 
@@ -77,18 +77,16 @@ docker run --rm --network=none recoverready python -m pytest -q -p no:cacheprovi
 # 1. Backend
 cd code
 pip install -r requirements.txt
-cd src/ui && npm install && npm run build && cd ../..
 PYTHONPATH=. uvicorn src.main:app --host 0.0.0.0 --port 8080
+# The UI is served at http://localhost:8080 straight from code/src/ui (no build step)
 
-# 2. Frontend dev server (optional hot reload on :5173)
-cd code/src/ui && npm run dev
-
-# 3. Tests
+# 2. Tests
 python -m pytest code/test -v
 ```
 
 ### API Endpoints
 - `GET /health` — Service health & dataset counts
+- `GET /api/v1/roles` — Role-to-permission matrix (the server enforces it on every call)
 - `GET /api/v1/workloads`, `/scenarios`, `/targets`, `/dependencies` — Synthetic estate inventory
 - `GET /api/v1/recovery-points/{workload_id}?scenario_id=...`, `/backup-history/{workload_id}`
 - `POST /api/v1/simulate`, `POST /api/v1/what-if`, `GET /api/v1/simulations`, `GET /api/v1/simulations/{simulation_id}`
@@ -97,10 +95,10 @@ python -m pytest code/test -v
 - `GET /api/v1/audit`, `GET /api/v1/audit/verify`
 
 ## Tech stack
-- **Frontend:** React 18, TypeScript, Vite, React Flow (`@xyflow/react`), Recharts, Lucide Icons
+- **Frontend:** HTML, CSS and native ES modules; hand-written SVG charts; no framework, bundler or npm dependencies
 - **Backend:** Python 3.12, FastAPI, Pydantic v2, Uvicorn, NetworkX, Pandas
 - **Database:** SQLite (`code/src/persistence.py`)
-- **Testing & Tooling:** Pytest, Hypothesis, HTTPX, Ruff, Docker (multi-stage Node + Python)
+- **Testing & Tooling:** Pytest, Hypothesis, HTTPX, Ruff, Docker (single Python stage)
 
 ## Security
 - **Non-Production Only:** `SIMULATION_ONLY=true` is enforced fail-closed across adapters, engine, API routes, and sandbox restores. Secrets/config come strictly from environment variables (see `.env.example`); no credentials or production endpoints exist.

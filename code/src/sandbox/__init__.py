@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -16,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.engine.assumptions import DEFAULT_ASSUMPTIONS
 from src.guardrails import (
     SYNTHETIC_WATERMARK,
     HashChainedAuditLog,
@@ -82,7 +84,7 @@ def _run_restic_restore(
     restic_bin = shutil.which("restic")
     if not restic_bin:
         return False, "restic CLI not installed; using isolated Python synthetic sandbox"
-    env = {**os.environ, "RESTIC_PASSWORD": "rr-synthetic-sandbox-password"}
+    env = {**os.environ, "RESTIC_PASSWORD": secrets.token_urlsafe(24)}  # throwaway repo, discarded after the run
     try:
         subprocess.run(
             [restic_bin, "-r", str(repo_dir), "init"],
@@ -123,6 +125,49 @@ def _run_restic_restore(
         return False, "isolated_synthetic_sandbox"
 
 
+def blocked_restore_evidence(
+    request: RestoreRequest,
+    *,
+    restore_id: str,
+    reason: str,
+    logs: List[str],
+    audit_log: Optional[HashChainedAuditLog] = None,
+    action: str = "CONTROLLED_RESTORE_EXECUTE",
+    extra_checks: Optional[Dict[str, Any]] = None,
+) -> RestoreEvidence:
+    """Record a refused restore in the audit log and return BLOCKED evidence (nothing is restored)."""
+    logs.append(f"BLOCKED: {reason}")
+    entry = (
+        audit_log.append(
+            actor=request.requested_by,
+            role=request.role,
+            action=action,
+            resource=restore_id,
+            outcome="BLOCKED",
+            details={"reason": reason},
+        )
+        if audit_log
+        else None
+    )
+    checks: Dict[str, Any] = {"blocked_reason": reason, "watermark": SYNTHETIC_WATERMARK}
+    checks.update(extra_checks or {})
+    return RestoreEvidence(
+        restore_id=restore_id,
+        workload_id=request.workload_id,
+        recovery_point_id=request.recovery_point_id,
+        target_id=request.target_id,
+        status="BLOCKED",
+        requested_by=request.requested_by,
+        approved_by=request.approved_by,
+        scenario_id=request.scenario_id,
+        hash_match=False,
+        checks=checks,
+        logs=logs,
+        created_at=datetime.now(timezone.utc),
+        audit_hash=entry.entry_hash if entry else "",
+    )
+
+
 def execute_controlled_restore(
     request: RestoreRequest,
     *,
@@ -133,8 +178,15 @@ def execute_controlled_restore(
     approver_role: Optional[Role] = Role.RECOVERY_APPROVER,
     audit_log: Optional[HashChainedAuditLog] = None,
     restore_id: Optional[str] = None,
+    point_block_reason: Optional[str] = None,
+    point_trust: Optional[Dict[str, Any]] = None,
 ) -> Tuple[RestoreEvidence, Dict[str, Any]]:
-    """Run an authorized, isolated synthetic restore and generate SHA-256 validation evidence."""
+    """Run an authorized, isolated synthetic restore and generate SHA-256 validation evidence.
+
+    ``point_block_reason`` / ``point_trust`` come from the engine's trust rules
+    (``src.engine.assess_restore_point``): when a reason is given the point is not an approved
+    recovery point and the restore is refused after the RBAC and four-eyes checks.
+    """
     enforce_simulation_only(
         actor=request.requested_by,
         role=request.role,
@@ -172,102 +224,28 @@ def execute_controlled_restore(
         f"Guardrails passed: RBAC ({request.role.value}), four-eyes approval ({request.requested_by} / {request.approved_by}), watermark ({SYNTHETIC_WATERMARK})."
     )
 
+    if point_block_reason:
+        ev = blocked_restore_evidence(
+            request, restore_id=rid, reason=point_block_reason, logs=logs, audit_log=audit_log,
+            action="RECOVERY_POINT_GUARDRAIL", extra_checks={"point_trust": point_trust or {}},
+        )
+        return ev, ev.checks
+
     # Reject corrupted or suspicious recovery points even when scenario wasn't supplied
     if recovery_point.integrity_status.upper() in ("FAILED", "CORRUPTED"):
         reason = f"Recovery point {recovery_point.recovery_point_id} has integrity_status={recovery_point.integrity_status}"
-        logs.append(f"BLOCKED: {reason}")
-        entry = (
-            audit_log.append(
-                actor=request.requested_by,
-                role=request.role,
-                action="CONTROLLED_RESTORE_EXECUTE",
-                resource=rid,
-                outcome="BLOCKED",
-                details={"reason": reason},
-            )
-            if audit_log
-            else None
-        )
-        ev = RestoreEvidence(
-            restore_id=rid,
-            workload_id=workload.workload_id,
-            recovery_point_id=recovery_point.recovery_point_id,
-            target_id=target.target_id,
-            status="BLOCKED",
-            requested_by=request.requested_by,
-            approved_by=request.approved_by,
-            scenario_id=request.scenario_id,
-            hash_match=False,
-            checks={"blocked_reason": reason, "watermark": SYNTHETIC_WATERMARK},
-            logs=logs,
-            created_at=datetime.now(timezone.utc),
-            audit_hash=entry.entry_hash if entry else "",
-        )
+        ev = blocked_restore_evidence(request, restore_id=rid, reason=reason, logs=logs, audit_log=audit_log)
         return ev, ev.checks
 
     if recovery_point.malware_scan_status.upper() == "SUSPICIOUS":
         reason = f"Recovery point {recovery_point.recovery_point_id} has malware_scan_status=SUSPICIOUS"
-        logs.append(f"BLOCKED: {reason}")
-        entry = (
-            audit_log.append(
-                actor=request.requested_by,
-                role=request.role,
-                action="CONTROLLED_RESTORE_EXECUTE",
-                resource=rid,
-                outcome="BLOCKED",
-                details={"reason": reason},
-            )
-            if audit_log
-            else None
-        )
-        ev = RestoreEvidence(
-            restore_id=rid,
-            workload_id=workload.workload_id,
-            recovery_point_id=recovery_point.recovery_point_id,
-            target_id=target.target_id,
-            status="BLOCKED",
-            requested_by=request.requested_by,
-            approved_by=request.approved_by,
-            scenario_id=request.scenario_id,
-            hash_match=False,
-            checks={"blocked_reason": reason, "watermark": SYNTHETIC_WATERMARK},
-            logs=logs,
-            created_at=datetime.now(timezone.utc),
-            audit_hash=entry.entry_hash if entry else "",
-        )
+        ev = blocked_restore_evidence(request, restore_id=rid, reason=reason, logs=logs, audit_log=audit_log)
         return ev, ev.checks
 
-    required_tb = (workload.data_size_gb * 1.1) / 1000.0
+    required_tb = (workload.data_size_gb * DEFAULT_ASSUMPTIONS.capacity_headroom) / 1000.0
     if target.available_tb < required_tb:
         reason = f"Insufficient capacity on {target.target_id}: needs {required_tb:.2f} TB, has {target.available_tb:.2f} TB"
-        logs.append(f"BLOCKED: {reason}")
-        entry = (
-            audit_log.append(
-                actor=request.requested_by,
-                role=request.role,
-                action="CONTROLLED_RESTORE_EXECUTE",
-                resource=rid,
-                outcome="BLOCKED",
-                details={"reason": reason},
-            )
-            if audit_log
-            else None
-        )
-        ev = RestoreEvidence(
-            restore_id=rid,
-            workload_id=workload.workload_id,
-            recovery_point_id=recovery_point.recovery_point_id,
-            target_id=target.target_id,
-            status="BLOCKED",
-            requested_by=request.requested_by,
-            approved_by=request.approved_by,
-            scenario_id=request.scenario_id,
-            hash_match=False,
-            checks={"blocked_reason": reason, "watermark": SYNTHETIC_WATERMARK},
-            logs=logs,
-            created_at=datetime.now(timezone.utc),
-            audit_hash=entry.entry_hash if entry else "",
-        )
+        ev = blocked_restore_evidence(request, restore_id=rid, reason=reason, logs=logs, audit_log=audit_log)
         return ev, ev.checks
 
     started = time.perf_counter()

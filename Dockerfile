@@ -1,11 +1,3 @@
-FROM node:20-slim AS ui-builder
-
-WORKDIR /ui
-COPY code/src/ui/package.json code/src/ui/package-lock.json /ui/
-RUN npm ci
-COPY code/src/ui /ui
-RUN npm run build
-
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -20,8 +12,8 @@ COPY code/requirements.txt /app/code/requirements.txt
 RUN pip install --no-cache-dir -r /app/code/requirements.txt \
     && useradd --create-home --uid 10001 appuser
 
+# The UI is static HTML/CSS/ES modules under code/src/ui: no Node build stage needed.
 COPY code /app/code
-COPY --from=ui-builder /ui/dist /app/code/src/ui/dist
 COPY docs /app/docs
 RUN python -m zipfile -e "/app/docs/Data and FAQs/data.zip" "/app/docs/Data and FAQs" \
     && mkdir -p /app/data && ln -s "/app/docs/Data and FAQs/data" /app/data/data \
