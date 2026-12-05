@@ -16,7 +16,7 @@ from src.adapters import (
     MockCmdbAdapter,
     MockTicketingAdapter,
     load_all_datasets,
-    load_extended_scenarios,
+    extended_scenarios_for,
 )
 from src.engine import (
     Dataset,
@@ -98,8 +98,9 @@ def get_dataset() -> Dataset:
 
 @lru_cache(maxsize=1)
 def get_catalog_dataset() -> Dataset:
-    """Dataset enriched with extended scenario packs (SCN006-SCN011)."""
-    return get_dataset().with_scenarios(*load_extended_scenarios())
+    """Dataset enriched with the extended scenario pack (SCN006-SCN011) on the organisers' data only."""
+    ds = get_dataset()
+    return ds.with_scenarios(*extended_scenarios_for(ds.workloads.values()))
 
 
 def _parse_role(x_role: Optional[str], default: Role = Role.BACKUP_ENGINEER) -> Role:
@@ -185,6 +186,13 @@ def list_workloads():
     return {"items": items, "total": len(items), "watermark": SYNTHETIC_WATERMARK}
 
 
+@router.get("/data-quality")
+def data_quality():
+    """Notes from loading the dataset: references to missing records, unknown values and what was done."""
+    warnings = get_bundle().warnings
+    return {"items": warnings, "total": len(warnings), "watermark": SYNTHETIC_WATERMARK}
+
+
 @router.get("/roles")
 def list_roles():
     """Role -> permission matrix, so clients can show who may do what. The server still enforces it."""
@@ -205,7 +213,7 @@ def list_scenarios(include_extended: bool = Query(default=False)):
     backup_adapter = MockBackupPlatformAdapter(bundle=bundle)
     scenarios = list(backup_adapter.list_scenarios())
     if include_extended:
-        scenarios.extend(load_extended_scenarios())
+        scenarios.extend(extended_scenarios_for(bundle.workloads))
     items = [s.model_dump(mode="json") for s in scenarios]
     return {"items": items, "total": len(items), "watermark": SYNTHETIC_WATERMARK}
 

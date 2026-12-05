@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import csv
-import io
+import hashlib
 import json
 import os
-import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
+from src.engine.dataset import DatasetError, parse_tables, read_raw
 from src.models import (
     BackupJob,
     BackupPolicy,
@@ -58,8 +57,8 @@ EXPECTED_DATASET_FILES = (
 )
 
 
-class DatasetLoadError(RuntimeError):
-    """Raised when synthetic dataset files are missing or malformed."""
+# One error type for unusable data, whichever loader hit it; the message names file, row and column.
+DatasetLoadError = DatasetError
 
 
 @dataclass(frozen=True)
@@ -75,6 +74,7 @@ class DatasetBundle:
     scenarios: List[Scenario]
     source_dir: Path
     watermark: str = "RR-SYNTHETIC"
+    warnings: List[str] = field(default_factory=list)  # data-quality notes (see parse_tables)
 
     _workloads_by_id: Dict[str, Workload] = field(init=False, repr=False)
     _policies_by_workload: Dict[str, BackupPolicy] = field(init=False, repr=False)
@@ -153,107 +153,6 @@ class DatasetBundle:
         return self.get_target(job.target_id)
 
 
-def _read_csv_rows(path: Path) -> List[Dict[str, str]]:
-    if not path.is_file():
-        raise DatasetLoadError(f"Required dataset file not found: {path}")
-    with path.open("r", newline="", encoding="utf-8") as handle:
-        return list(csv.DictReader(handle))
-
-
-def load_workloads(data_dir: Path = DEFAULT_DATA_DIR) -> List[Workload]:
-    return [Workload.model_validate(row) for row in _read_csv_rows(data_dir / "workloads.csv")]
-
-
-def load_backup_policies(data_dir: Path = DEFAULT_DATA_DIR) -> List[BackupPolicy]:
-    return [
-        BackupPolicy.model_validate(row)
-        for row in _read_csv_rows(data_dir / "backup_policies.csv")
-    ]
-
-
-def load_dependencies(data_dir: Path = DEFAULT_DATA_DIR) -> List[DependencyEdge]:
-    return [
-        DependencyEdge.model_validate(row)
-        for row in _read_csv_rows(data_dir / "dependencies.csv")
-    ]
-
-
-def load_recovery_targets(data_dir: Path = DEFAULT_DATA_DIR) -> List[RecoveryTarget]:
-    return [
-        RecoveryTarget.model_validate(row)
-        for row in _read_csv_rows(data_dir / "recovery_targets.csv")
-    ]
-
-
-def load_recovery_points(data_dir: Path = DEFAULT_DATA_DIR) -> List[RecoveryPoint]:
-    return [
-        RecoveryPoint.model_validate(row)
-        for row in _read_csv_rows(data_dir / "recovery_points.csv")
-    ]
-
-
-def load_backup_history(data_dir: Path = DEFAULT_DATA_DIR) -> List[BackupJob]:
-    jobs: List[BackupJob] = []
-    for row in _read_csv_rows(data_dir / "backup_history.csv"):
-        if row.get("error_code") == "":
-            row["error_code"] = None
-        jobs.append(BackupJob.model_validate(row))
-    return jobs
-
-
-def load_scenarios(data_dir: Path = DEFAULT_DATA_DIR) -> List[Scenario]:
-    path = data_dir / "scenarios.json"
-    if not path.is_file():
-        raise DatasetLoadError(f"Required scenario file not found: {path}")
-    with path.open("r", encoding="utf-8") as handle:
-        raw = json.load(handle)
-    if not isinstance(raw, list):
-        raise DatasetLoadError(f"Expected JSON array in {path}")
-    return [Scenario.model_validate(item) for item in raw]
-
-
-def _load_from_zip(zip_path: Path) -> DatasetBundle:
-    raw: Dict[str, str] = {}
-    with zipfile.ZipFile(zip_path) as zf:
-        for name in zf.namelist():
-            base = name.rsplit("/", 1)[-1]
-            if base in EXPECTED_DATASET_FILES:
-                raw[base] = zf.read(name).decode("utf-8-sig")
-    missing = [name for name in EXPECTED_DATASET_FILES if name not in raw]
-    if missing:
-        raise DatasetLoadError(
-            f"Missing synthetic dataset files in {zip_path}: {', '.join(missing)}"
-        )
-
-    def _csv(fname: str) -> List[Dict[str, str]]:
-        return list(csv.DictReader(io.StringIO(raw[fname])))
-
-    workloads = [Workload.model_validate(r) for r in _csv("workloads.csv")]
-    policies = [BackupPolicy.model_validate(r) for r in _csv("backup_policies.csv")]
-    deps = [DependencyEdge.model_validate(r) for r in _csv("dependencies.csv")]
-    targets = [RecoveryTarget.model_validate(r) for r in _csv("recovery_targets.csv")]
-    rps = [RecoveryPoint.model_validate(r) for r in _csv("recovery_points.csv")]
-    jobs: List[BackupJob] = []
-    for r in _csv("backup_history.csv"):
-        if r.get("error_code") == "":
-            r["error_code"] = None
-        jobs.append(BackupJob.model_validate(r))
-    raw_scenarios = json.loads(raw["scenarios.json"])
-    if not isinstance(raw_scenarios, list):
-        raise DatasetLoadError(f"Expected JSON array in scenarios.json inside {zip_path}")
-    scenarios = [Scenario.model_validate(item) for item in raw_scenarios]
-    return DatasetBundle(
-        workloads=workloads,
-        backup_policies=policies,
-        dependencies=deps,
-        recovery_targets=targets,
-        recovery_points=rps,
-        backup_history=jobs,
-        scenarios=scenarios,
-        source_dir=zip_path,
-    )
-
-
 def load_extended_scenarios(path: Optional[Path] = None) -> List[Scenario]:
     """Load extended scenario packs (SCN006-SCN011) without modifying organiser datasets."""
     resolved = path if path is not None else Path(__file__).resolve().with_name("extended_scenarios.json")
@@ -262,6 +161,22 @@ def load_extended_scenarios(path: Optional[Path] = None) -> List[Scenario]:
     with resolved.open("r", encoding="utf-8") as handle:
         raw = json.load(handle)
     return [Scenario.model_validate(item) for item in raw]
+
+
+# Workload inventory (id|name|platform|size) of the organisers' data. The extended pack names their
+# workload IDs, so it is only offered on that inventory: on any other dataset the same IDs mean
+# different workloads and the pack would give confident, wrong verdicts.
+ORGANISER_INVENTORY_SHA256 = "e48ad72a56b6ddb30293403ae935c9696556827ac863a5cc1088ae6434b316d9"
+
+
+def inventory_hash(workloads: Iterable[Workload]) -> str:
+    rows = sorted(f"{w.workload_id}|{w.workload_name}|{w.platform}|{w.data_size_gb:g}" for w in workloads)
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
+def extended_scenarios_for(workloads: Iterable[Workload]) -> List[Scenario]:
+    """The extended pack, but only when the loaded workloads are the organisers' ones."""
+    return load_extended_scenarios() if inventory_hash(workloads) == ORGANISER_INVENTORY_SHA256 else []
 
 
 def load_all_datasets(data_dir: Optional[Path] = None) -> DatasetBundle:
@@ -275,27 +190,15 @@ def load_all_datasets(data_dir: Optional[Path] = None) -> DatasetBundle:
     else:
         resolved = _resolve_default_data_source()
 
-    if resolved.is_file() and resolved.suffix.lower() == ".zip":
-        return _load_from_zip(resolved)
-
-    if not resolved.is_dir():
-        raise DatasetLoadError(f"Synthetic data directory does not exist: {resolved}")
-
-    missing = [
-        name for name in EXPECTED_DATASET_FILES if not (resolved / name).is_file()
-    ]
-    if missing:
-        raise DatasetLoadError(
-            f"Missing synthetic dataset files in {resolved}: {', '.join(missing)}"
-        )
-
+    tables, warnings = parse_tables(read_raw(resolved))
     return DatasetBundle(
-        workloads=load_workloads(resolved),
-        backup_policies=load_backup_policies(resolved),
-        dependencies=load_dependencies(resolved),
-        recovery_targets=load_recovery_targets(resolved),
-        recovery_points=load_recovery_points(resolved),
-        backup_history=load_backup_history(resolved),
-        scenarios=load_scenarios(resolved),
+        workloads=tables["workloads.csv"],
+        backup_policies=tables["backup_policies.csv"],
+        dependencies=tables["dependencies.csv"],
+        recovery_targets=tables["recovery_targets.csv"],
+        recovery_points=tables["recovery_points.csv"],
+        backup_history=tables["backup_history.csv"],
+        scenarios=tables["scenarios.json"],
         source_dir=resolved,
+        warnings=warnings,
     )

@@ -49,7 +49,7 @@ def _validate_minutes() -> Dict[str, float]:
 def _compatibility() -> Dict[str, Tuple[str, ...]]:
     # platform -> destination target types it can be recovered onto; a platform not listed fits any type
     return {
-        "SAP HANA": ("Disk", "DR Storage"),
+        "SAP HANA": ("Disk", "DR Storage", "Isolated Vault"),  # clean-room recovery must be possible for every platform
         "Kubernetes": ("Disk", "DR Storage", "Isolated Vault"),
         "OpenShift": ("Disk", "DR Storage", "Isolated Vault"),
         "VMware": ("Disk", "DR Storage", "Isolated Vault"),

@@ -39,9 +39,9 @@ class Workload(FrozenModel):
     environment: str
     platform: str
     criticality: str
-    data_size_gb: float
-    rpo_minutes: int
-    rto_minutes: int
+    data_size_gb: float = Field(ge=0)
+    rpo_minutes: int = Field(ge=0)
+    rto_minutes: int = Field(ge=0)
     business_owner: str
     region: str
 
@@ -51,8 +51,8 @@ class BackupPolicy(FrozenModel):
     workload_id: str
     policy_name: str
     backup_frequency: str
-    interval_hours: int
-    retention_days: int
+    interval_hours: float = Field(gt=0)
+    retention_days: int = Field(ge=0)
     backup_type: str
     full_backup_day: str
     encryption_enabled: bool
@@ -66,11 +66,11 @@ class RecoveryTarget(FrozenModel):
     target_name: str
     target_type: str
     region: str
-    capacity_tb: float
-    used_tb: float
-    available_tb: float
-    bandwidth_mbps: int
-    concurrent_recoveries: int
+    capacity_tb: float = Field(ge=0)
+    used_tb: float = Field(ge=0)
+    available_tb: float = Field(ge=0)
+    bandwidth_mbps: int = Field(ge=0)
+    concurrent_recoveries: int = Field(ge=0)
     isolated: bool
     immutable: bool
     enabled: bool
@@ -82,7 +82,7 @@ class RecoveryPoint(FrozenModel):
     job_id: str
     created_time: datetime
     backup_type: str
-    backup_size_gb: float
+    backup_size_gb: float = Field(ge=0)
     integrity_status: str
     malware_scan_status: str
     immutable: bool
@@ -100,8 +100,8 @@ class BackupJob(FrozenModel):
     end_time: datetime
     status: str
     backup_type: str
-    backup_size_gb: float
-    duration_minutes: float
+    backup_size_gb: float = Field(ge=0)
+    duration_minutes: float = Field(ge=0)
     target_id: str
     error_code: Optional[str] = None
 
@@ -268,6 +268,7 @@ class SimulationResult(FrozenModel):
     estimated_parameters: List[str] = Field(default_factory=list)
     plausibility_passed: bool = True
     validation_warnings: List[str] = Field(default_factory=list)
+    data_warnings: List[str] = Field(default_factory=list)  # data-quality notes from loading that touch this run
     comparison: Optional[WhatIfComparison] = None
     simulation_only: bool = True
 

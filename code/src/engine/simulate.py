@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
@@ -46,7 +47,6 @@ from .dataset import Dataset
 from .graph import (
     blocked_by_cycles,
     build_dependency_graph,
-    critical_path,
     dependents,
     find_cycles,
     parse_edge,
@@ -66,7 +66,7 @@ from .rto_rpo import (
     verdict_for,
     worst,
 )
-from .trust import Selection, classify_workload_points, select_recovery_point
+from .trust import Selection, classify_workload_points, select_recovery_point, target_unavailable_reason
 from .validate import validate_simulation_result
 
 Request = Union[SimulationRequest, WhatIfRequest]
@@ -258,6 +258,7 @@ class EngineRun:
     random_seed: int = 42
     indirectly_affected_count: int = 0
     validation_warnings: List[str] = field(default_factory=list)
+    data_warnings: List[str] = field(default_factory=list)
 
     @property
     def simulation_id(self) -> str:
@@ -348,6 +349,7 @@ class EngineRun:
             ],
             plausibility_passed=len(self.validation_warnings) == 0,
             validation_warnings=list(self.validation_warnings),
+            data_warnings=list(self.data_warnings),
             simulation_only=True,
         )
         return res
@@ -482,6 +484,8 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         if scn_updates:
             scenario = scenario.model_copy(update=scn_updates)
     run_ids = list(request.workload_ids or (list(scenario.affected_workloads) + extra_ids))
+    if not run_ids:
+        raise ValueError(f"Scenario '{scenario.scenario_id}' has no affected workloads to recover")
     unknown = [w for w in run_ids if w not in dataset.workloads]
     if unknown:
         raise ValueError(f"Unknown workload(s): {unknown}")
@@ -535,9 +539,19 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
 
     # 2. pre-schedule blockers
     blockers: Dict[str, Tuple[str, str]] = {}
+    # No usable copy only because every target of the required type is down: the destination is the problem.
+    req_type = scenario.required_target_type
+    dest_down = [
+        target_unavailable_reason(t, scenario, set(scenario.unavailable_targets) | set(cond.down_targets),
+                                  set(scenario.unavailable_regions) | set(cond.down_regions))
+        for t in targets.values() if t.target_type == req_type
+    ] if req_type else []
     for wid in run_ids:
         sel = selections[wid]
-        if sel.blocker:
+        if sel.blocker == "NO_AVAILABLE_COPY" and req_type and all(dest_down):
+            why = f"every {req_type} target is unavailable: " + "; ".join(dest_down) if dest_down else f"no target has type {req_type}"
+            blockers[wid] = ("NO_ELIGIBLE_TARGET", why)
+        elif sel.blocker:
             blockers[wid] = (sel.blocker, sel.blocker_detail or "")
         elif wid in in_cycle:
             cyc = next(c for c in cycles if wid in c)
@@ -653,7 +667,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         parts.append(explain.explain_rto(sch.components if sch else None, p90, w.rto_minutes, rto_verdict))
         if flagged:
             parts.append(
-                f"Policy exposure (separate from this incident): backups every {policy.interval_hours} h can lose up to "
+                f"Policy exposure (separate from this incident): backups every {policy.interval_hours:g} h can lose up to "
                 f"{explain.fmt_minutes(exposure)} against a {explain.fmt_minutes(w.rpo_minutes)} RPO."
             )
         if impact:
@@ -688,9 +702,19 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         indirect_downstream |= dependents(estate, wid)
     indirectly_affected_count = len(indirect_downstream - run_set)
 
-    durations = {wid: o.scheduled.components.total - o.scheduled.components.dep_wait
-                 for wid, o in outcomes.items() if o.scheduled is not None}
-    path, path_minutes = critical_path(graph, durations)
+    # Critical path: from the last workload online, follow the prerequisite it actually waited for.
+    # Each online time is already measured from the incident, so the end of the chain is its length.
+    sched = {wid: o.scheduled for wid, o in outcomes.items() if o.scheduled is not None}
+    path: List[str] = []
+    path_minutes = 0.0
+    if sched:
+        cur: Optional[str] = max(sorted(sched), key=lambda w: sched[w].online)
+        path_minutes = sched[cur].online
+        while cur is not None:
+            path.append(cur)
+            step = sched[cur]
+            cur = step.binding_dependency if step.components.dep_wait > 0 and step.binding_dependency in sched else None
+        path.reverse()
 
     loads: List[TargetLoad] = []
     target_utilization: List[Dict[str, object]] = []
@@ -757,6 +781,9 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         run.to_result(),
         capacity_by_target_gb={tid: t.available_tb * 1000.0 for tid, t in targets.items()},
     )
+    # data-quality notes from loading that touch this run (its scenario, workloads or targets)
+    names = set(run_ids) | set(targets) | {scenario.scenario_id}
+    run.data_warnings = [w for w in dataset.warnings if names & set(re.findall(r"[\w.-]+", w))]
     return run
 
 

@@ -51,7 +51,7 @@ def test_capacity_shortage_reroutes_then_blocks(dataset):
     dr = next(c for c in o.choice.checks if c.target_id == "TGT003")
     assert dr.shortfall_gb == pytest.approx(700)
 
-    blocked = _capacity_run(dataset, "available_tb:TGT003=1.5", "target_down:TGT001")
+    blocked = _capacity_run(dataset, "available_tb:TGT003=1.5", "target_down:TGT001", "target_down:TGT004")
     o = blocked.outcomes["WL004"]
     assert o.blocker == "CAPACITY_SHORTFALL" and "700 GB" in o.blocker_detail
     assert o.scheduled is None

@@ -1,7 +1,9 @@
 """FastAPI application entrypoint for RecoverReady."""
 
+import logging
 import os
 import sys
+import uuid
 from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,6 +15,7 @@ if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 from src.api.routes import get_bundle  # noqa: E402
+from src.engine.dataset import DatasetError  # noqa: E402
 from src.api.routes import router as api_router  # noqa: E402
 from src.guardrails import SYNTHETIC_WATERMARK, is_simulation_only  # noqa: E402
 
@@ -62,6 +65,23 @@ async def security_headers(request: Request, call_next):
         response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
+
+
+# Error contract: every error is JSON with a "detail" field and never a traceback.
+# 400 request makes no sense, 404 unknown ID in the URL, 422 schema failure or unusable dataset.
+@app.exception_handler(DatasetError)
+async def dataset_error(request: Request, exc: DatasetError):
+    problems = str(exc).splitlines()
+    return JSONResponse(status_code=422, content={"detail": f"Dataset is invalid: {problems[0]}", "errors": problems[1:]})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception):
+    ref = uuid.uuid4().hex[:12]
+    logging.getLogger("recoverready").exception("unhandled error ref=%s on %s %s", ref, request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": f"Internal error (ref {ref}); see the server log."})
+
+
 app.include_router(api_router)
 
 if (UI_DIR / "assets").is_dir():
@@ -100,5 +120,6 @@ def health():
         "workloads": len(bundle.workloads),
         "scenarios": len(bundle.scenarios),
         "targets": len(bundle.recovery_targets),
+        "data_warnings": len(bundle.warnings),
         "port": int(os.getenv("APP_PORT", "8080")),
     }

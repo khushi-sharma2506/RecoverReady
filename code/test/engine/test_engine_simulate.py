@@ -171,3 +171,26 @@ def test_engine_source_contains_no_data_ids():
             if ID_PATTERN.search(node.value):
                 offenders.append(f"{path.name}:{node.lineno}: {node.value!r}")
     assert not offenders, "hard-coded IDs in engine code:\n" + "\n".join(offenders)
+
+
+def test_critical_path_is_the_real_timeline(dataset):
+    """The path ends at the last workload online and its length is that online time, not a sum of overlaps."""
+    run = run_simulation(dataset, SimulationRequest(scenario_id="SCN001"))
+    online = {p.workload_id: p.online_minutes for p in run.workload_plans if p.verdict != Verdict.BLOCKED}
+    assert run.critical_path[-1] == max(online, key=online.get)
+    assert run.critical_path_minutes == pytest.approx(max(online.values()), abs=0.1)
+    deps = {(d.workload_id, d.depends_on_workload_id) for d in dataset.dependencies}
+    assert all((b, a) in deps for a, b in zip(run.critical_path, run.critical_path[1:]))
+
+
+def test_required_target_type_down_is_a_target_blocker(dataset):
+    vault_down = dataset.scenarios["SCN001"].model_copy(update={"scenario_id": "T-VAULT-DOWN", "unavailable_targets": ["TGT004"]})
+    run = run_engine(dataset.with_scenarios(vault_down), SimulationRequest(scenario_id="T-VAULT-DOWN", workload_ids=["WL001"]))
+    o = run.outcomes["WL001"]
+    assert o.blocker == "NO_ELIGIBLE_TARGET" and "TGT004" in o.blocker_detail
+
+
+def test_empty_scope_is_rejected(dataset):
+    empty = dataset.scenarios["SCN003"].model_copy(update={"scenario_id": "T-EMPTY", "affected_workloads": []})
+    with pytest.raises(ValueError, match="no affected workloads"):
+        run_engine(dataset.with_scenarios(empty), SimulationRequest(scenario_id="T-EMPTY"))

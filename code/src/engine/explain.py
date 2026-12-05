@@ -177,7 +177,7 @@ def corrective_actions(
         if policy.interval_hours * 60 > workload.rpo_minutes:
             out.append(
                 f"{w}: back up at least every {fmt_minutes(needed)} (policy {policy.policy_id} runs every "
-                f"{policy.interval_hours} h against a {fmt_minutes(workload.rpo_minutes)} RPO)"
+                f"{policy.interval_hours:g} h against a {fmt_minutes(workload.rpo_minutes)} RPO)"
                 + ("; add log backups for point-in-time recovery." if a.family(workload.platform) == "database" else ".")
             )
 
