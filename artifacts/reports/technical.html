@@ -1,0 +1,1108 @@
+<!doctype html><html lang='en'><meta charset='utf-8'><title>RecoverReady Technical Report</title><style>body{font:15px system-ui;max-width:950px;margin:2rem auto}pre{white-space:pre-wrap;word-break:break-word}</style><h1>RecoverReady Technical Report</h1><pre>{
+  &quot;plan&quot;: {
+    &quot;status&quot;: &quot;AT_RISK&quot;,
+    &quot;workload_id&quot;: &quot;WL001&quot;,
+    &quot;scenario_id&quot;: &quot;SCN001&quot;,
+    &quot;incident_time&quot;: &quot;2026-11-25T18:03:40Z&quot;,
+    &quot;selected_recovery_point_id&quot;: &quot;RP00002&quot;,
+    &quot;selected_recovery_point_time&quot;: &quot;2026-11-24T18:03:40Z&quot;,
+    &quot;target_id&quot;: &quot;TGT004&quot;,
+    &quot;recovery_sequence&quot;: [
+      &quot;WL012&quot;,
+      &quot;WL009&quot;,
+      &quot;WL003&quot;,
+      &quot;WL001&quot;
+    ],
+    &quot;data_loss_minutes&quot;: 1440.0,
+    &quot;rpo_limit_minutes&quot;: 15.0,
+    &quot;rto_limit_minutes&quot;: 60.0,
+    &quot;rpo_met&quot;: false,
+    &quot;rto_met&quot;: false,
+    &quot;timing&quot;: {
+      &quot;queue_minutes&quot;: 2.5,
+      &quot;retrieval_minutes&quot;: 2.0,
+      &quot;transfer_minutes&quot;: 20.2,
+      &quot;restore_processing_minutes&quot;: 24.0,
+      &quot;dependency_wait_minutes&quot;: 15.0,
+      &quot;validation_minutes&quot;: 5.0,
+      &quot;estimated_rto_minutes&quot;: 68.7,
+      &quot;effective_bandwidth_mbps&quot;: 300.0,
+      &quot;transfer_volume_gb&quot;: 44.39,
+      &quot;required_capacity_gb&quot;: 1200.0
+    },
+    &quot;reasons&quot;: [
+      &quot;RPO exceeded: 1440.0 &gt; 15.0 minutes&quot;,
+      &quot;RTO exceeded: 68.7 &gt; 60.0 minutes&quot;
+    ],
+    &quot;rejected_points&quot;: [
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00001&quot;,
+        &quot;reasons&quot;: [
+          &quot;created after compromise began&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00005&quot;,
+        &quot;reasons&quot;: [
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00006&quot;,
+        &quot;reasons&quot;: [
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00008&quot;,
+        &quot;reasons&quot;: [
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00010&quot;,
+        &quot;reasons&quot;: [
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00011&quot;,
+        &quot;reasons&quot;: [
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00012&quot;,
+        &quot;reasons&quot;: [
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00013&quot;,
+        &quot;reasons&quot;: [
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00014&quot;,
+        &quot;reasons&quot;: [
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00015&quot;,
+        &quot;reasons&quot;: [
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00016&quot;,
+        &quot;reasons&quot;: [
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00017&quot;,
+        &quot;reasons&quot;: [
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00019&quot;,
+        &quot;reasons&quot;: [
+          &quot;integrity not verified&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00021&quot;,
+        &quot;reasons&quot;: [
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00024&quot;,
+        &quot;reasons&quot;: [
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00029&quot;,
+        &quot;reasons&quot;: [
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00030&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00031&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00032&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00033&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00034&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00035&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00036&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00037&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00038&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00039&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00040&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00041&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00042&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00043&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00044&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00045&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00046&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00047&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00048&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00049&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00050&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00051&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00052&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00053&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00054&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00055&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00056&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00057&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00058&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00059&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00060&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00061&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00062&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00063&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00064&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00065&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00066&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00067&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00068&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00069&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00070&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00071&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00072&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00073&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00074&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00075&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00076&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00077&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00078&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00079&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00080&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00081&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00082&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00083&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00084&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00085&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00086&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00087&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00088&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00089&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00090&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00091&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00092&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00093&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00094&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00095&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00096&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00097&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00098&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00099&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00100&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00101&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00102&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00103&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00104&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00105&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00106&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00107&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00108&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00109&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00110&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00111&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00112&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00113&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00114&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00115&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00116&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00117&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00118&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00119&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00120&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00121&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00122&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00123&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00124&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00125&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00126&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00127&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00128&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00129&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00130&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00131&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00132&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00133&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00134&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00135&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00136&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00137&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00138&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00139&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00140&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00141&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00142&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00143&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00144&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00145&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00146&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00147&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00148&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00149&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00150&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00151&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00152&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00153&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00154&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00155&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00156&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00157&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;no isolated copy&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00158&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;integrity not verified&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00159&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;,
+          &quot;malware scan not clean&quot;
+        ]
+      },
+      {
+        &quot;recovery_point_id&quot;: &quot;RP00160&quot;,
+        &quot;reasons&quot;: [
+          &quot;point beyond policy retention&quot;
+        ]
+      }
+    ],
+    &quot;rejected_targets&quot;: [
+      {
+        &quot;target_id&quot;: &quot;TGT001&quot;,
+        &quot;reasons&quot;: [
+          &quot;wrong target type&quot;,
+          &quot;target is mutable&quot;,
+          &quot;target not isolated&quot;
+        ]
+      },
+      {
+        &quot;target_id&quot;: &quot;TGT002&quot;,
+        &quot;reasons&quot;: [
+          &quot;wrong target type&quot;,
+          &quot;target not isolated&quot;
+        ]
+      },
+      {
+        &quot;target_id&quot;: &quot;TGT003&quot;,
+        &quot;reasons&quot;: [
+          &quot;wrong target type&quot;,
+          &quot;target not isolated&quot;
+        ]
+      }
+    ],
+    &quot;corrective_actions&quot;: [
+      &quot;Increase backup frequency or reduce the required data-loss window.&quot;,
+      &quot;Increase effective bandwidth, restore throughput, or recovery concurrency.&quot;
+    ],
+    &quot;assumptions&quot;: [
+      &quot;Synthetic simulation only; no production restore is performed.&quot;,
+      &quot;Each recovery point is treated as restorable; incremental chain metadata is not supplied.&quot;,
+      &quot;Queue delay = 5 minutes / concurrent slots; retrieval = 2 minutes; processing = 50 GB/minute.&quot;,
+      &quot;Dependency wait = 5 minutes per prerequisite; validation = 5 minutes.&quot;,
+      &quot;Transfer volume is the selected point size; destination capacity uses full workload size.&quot;
+    ]
+  },
+  &quot;controlled_restores&quot;: {
+    &quot;scope&quot;: &quot;local synthetic source, backup repository, and temporary clean-room&quot;,
+    &quot;file_share&quot;: {
+      &quot;status&quot;: &quot;PASSED&quot;,
+      &quot;expected_file_count&quot;: 3,
+      &quot;restored_file_count&quot;: 3,
+      &quot;source_sha256_manifest&quot;: {
+        &quot;invoice-001.csv&quot;: &quot;7970d9017e7ace775ba8c3e7e4cb5f8f89d36ac69432204397490da461384ee1&quot;,
+        &quot;invoice-002.csv&quot;: &quot;350d1e3bd53ede26e707fec87dcd4962ab2f8b89a9216cd8f4a7e31b1722bc85&quot;,
+        &quot;readme.txt&quot;: &quot;ad30900ca2a9411b4b51ff81255a325a4219aa05f58bdc8264a3136ea3b422b0&quot;
+      },
+      &quot;sha256_manifest&quot;: {
+        &quot;invoice-001.csv&quot;: &quot;7970d9017e7ace775ba8c3e7e4cb5f8f89d36ac69432204397490da461384ee1&quot;,
+        &quot;invoice-002.csv&quot;: &quot;350d1e3bd53ede26e707fec87dcd4962ab2f8b89a9216cd8f4a7e31b1722bc85&quot;,
+        &quot;readme.txt&quot;: &quot;ad30900ca2a9411b4b51ff81255a325a4219aa05f58bdc8264a3136ea3b422b0&quot;
+      },
+      &quot;restored_sha256_manifest&quot;: {
+        &quot;invoice-001.csv&quot;: &quot;7970d9017e7ace775ba8c3e7e4cb5f8f89d36ac69432204397490da461384ee1&quot;,
+        &quot;invoice-002.csv&quot;: &quot;350d1e3bd53ede26e707fec87dcd4962ab2f8b89a9216cd8f4a7e31b1722bc85&quot;,
+        &quot;readme.txt&quot;: &quot;ad30900ca2a9411b4b51ff81255a325a4219aa05f58bdc8264a3136ea3b422b0&quot;
+      },
+      &quot;duration_ms&quot;: 64.032
+    },
+    &quot;database&quot;: {
+      &quot;status&quot;: &quot;PASSED&quot;,
+      &quot;expected_row_count&quot;: 3,
+      &quot;restored_row_count&quot;: 3,
+      &quot;expected_rows_sha256&quot;: &quot;263b5e26bd2b99a436de71e940071b018eeea44c2031fe9b3626f9a81257388c&quot;,
+      &quot;restored_rows_sha256&quot;: &quot;263b5e26bd2b99a436de71e940071b018eeea44c2031fe9b3626f9a81257388c&quot;,
+      &quot;duration_ms&quot;: 49.297
+    },
+    &quot;all_passed&quot;: true
+  }
+}</pre></html>

@@ -1,0 +1,10 @@
+.git
+.github
+.venv
+.local-tmp
+.deps
+**/__pycache__
+**/.pytest_cache
+*.pyc
+.env
+artifacts
