@@ -67,6 +67,12 @@ export function openPlanDrawer(p, result) {
     h("div.grid.grid-2", null,
       objectiveCard("Recovery point (RPO)", rpo, rpoDev, [h("dt", { text: "Restore from" }), h("dd", { text: p.selected_recovery_point_id ? `${p.selected_recovery_point_id} · ${fmtDate(p.selected_recovery_point_time)}` : "None usable" })]),
       objectiveCard("Recovery time (RTO)", rto, rtoDev, [h("dt", { text: "P50 / P90" }), h("dd", { text: rto.p50 ? `${fmtMinutes(rto.p50)} / ${fmtMinutes(rto.p90)}` : "—" })])),
+    p.reliability_score ? h("section", null,
+      h("h3", { text: `Modeled reliability: ${p.reliability_score.value}/100 · ${p.reliability_score.band}` }),
+      h("p.small.muted", { text: `${p.reliability_score.explanation} This is a readiness index, not a measured probability.` }),
+      h("dl.kv", null, (p.reliability_score.components || []).flatMap((c) => [
+        h("dt", { text: c.name }), h("dd", { text: `${c.earned}/${c.possible} · ${c.basis}` }),
+      ]))) : null,
     h("section", null, h("h3", { text: "Why this result" }), h("div.explain", null, sentences(p.explanation).map((x) => h("p", { text: x })))),
     h("section", null, h("h3", { text: "Where the recovery time goes" }), componentBar(p.rto_breakdown),
       h("p.small.muted", { style: { "margin-top": "8px" }, text: measured.length ? `Measured from backup history: ${measured.join(", ")}. Other stages use documented assumptions.` : "All stages use documented assumptions (see Assumptions below the results)." })),
@@ -193,6 +199,13 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
       h("div.value.tnum", { text: wRpo ? fmtMinutes(wRpo.v.estimate) : "—" }),
       h("div.foot", { text: wRpo ? `${wRpo.p.workload_id} against a ${fmtMinutes(wRpo.v.objective)} RPO` : "No usable recovery point" })));
 
+  const reliability = result.reliability_score;
+  const reliabilityCard = reliability ? card("Modeled reliability score", "A transparent readiness index, not a measured recovery probability.",
+    h("div.row", null,
+      h("strong.value.tnum", { text: `${reliability.value}/100` }),
+      h("span.chip", { text: reliability.band }),
+      h("p.small.muted", { text: reliability.explanation }))) : null;
+
   const cycles = result.circular_dependencies || [];
   const mix = card("Verdict mix", "Overall verdict is the worst workload verdict.", h("div.stack", null,
     verdictDistribution(plans),
@@ -301,7 +314,7 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
     h("dl.kv", null, Object.entries(result.assumptions || {}).flatMap(([k, v]) => [h("dt", { class: "mono", text: k }), h("dd", { class: "mono", text: typeof v === "object" ? JSON.stringify(v) : String(v) })])));
 
   return h("div.stack", null,
-    banner, tiles,
+    banner, reliabilityCard, tiles,
     compact ? null : mix,
     objectives,
     table,

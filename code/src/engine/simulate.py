@@ -416,7 +416,8 @@ class WorkloadOutcome:
         )
         if breakdown is not None:
             kwargs["rto_breakdown"] = breakdown
-        return WorkloadRecoveryPlan(**kwargs)
+        plan = WorkloadRecoveryPlan(**kwargs)
+        return plan.model_copy(update={"reliability_score": score_workload(plan)})
 
 
 @dataclass
@@ -508,6 +509,11 @@ class EngineRun:
             at_risk_count=at_risk,
             failed_count=failed,
             blocked_count=blocked,
+            reliability_score=score_simulation(
+                plans,
+                {wid: outcome.workload.criticality for wid, outcome in self.outcomes.items()},
+                self.overall_verdict,
+            ),
             circular_dependencies=self.cycles,
             recovery_waves=self.waves,
             critical_path=self.critical_path,
@@ -1491,6 +1497,10 @@ def compare_results(baseline: SimulationResult, modified: SimulationResult) -> W
         modified_simulation_id=modified.simulation_id,
         baseline_verdict=baseline.overall_verdict,
         modified_verdict=modified.overall_verdict,
+        baseline_reliability_score=baseline.reliability_score.value if baseline.reliability_score else None,
+        modified_reliability_score=modified.reliability_score.value if modified.reliability_score else None,
+        reliability_score_delta=(modified.reliability_score.value - baseline.reliability_score.value)
+        if baseline.reliability_score and modified.reliability_score else None,
         status_changes=status_changes,
         newly_eligible_targets=newly_eligible,
         newly_ineligible_targets=newly_ineligible,

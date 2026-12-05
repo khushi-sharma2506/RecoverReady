@@ -362,6 +362,25 @@ class RtoBreakdown(FrozenModel):
     measured_fields: List[str] = Field(default_factory=list)
 
 
+class ReliabilityComponent(FrozenModel):
+    name: str
+    earned: int = Field(ge=0)
+    possible: int = Field(gt=0)
+    basis: str
+
+
+class ReliabilityScore(FrozenModel):
+    """Explainable readiness index, never a probability or measured SLA."""
+
+    value: int = Field(ge=0, le=100)
+    raw_value: int = Field(ge=0, le=100)
+    verdict_cap: int = Field(ge=0, le=100)
+    band: Literal["Ready", "At risk", "Unreliable", "Blocked"]
+    components: List[ReliabilityComponent] = Field(default_factory=list)
+    explanation: str
+    methodology: str = "RR-READINESS-v1: modeled index, not a recovery probability"
+
+
 class SimulationRequest(FrozenModel):
     scenario_id: str
     workload_ids: Optional[List[str]] = None
@@ -417,6 +436,7 @@ class WorkloadRecoveryPlan(FrozenModel):
     rejected_points: List[Dict[str, Any]] = Field(default_factory=list)
     target_checks: List[Dict[str, Any]] = Field(default_factory=list)
     corrective_actions: List[str] = Field(default_factory=list)
+    reliability_score: Optional[ReliabilityScore] = None
     restore_mode: Optional[Literal["granular", "full"]] = None
     restore_mode_reason: Optional[str] = None
     full_restore_extra_minutes: Optional[float] = None  # what a full restore costs over a granular one
@@ -454,6 +474,9 @@ class WhatIfComparison(FrozenModel):
     modified_simulation_id: str
     baseline_verdict: Verdict
     modified_verdict: Verdict
+    baseline_reliability_score: Optional[int] = None
+    modified_reliability_score: Optional[int] = None
+    reliability_score_delta: Optional[int] = None
     status_changes: List[str] = Field(default_factory=list)
     newly_eligible_targets: List[str] = Field(default_factory=list)
     newly_ineligible_targets: List[str] = Field(default_factory=list)
@@ -481,6 +504,7 @@ class SimulationResult(FrozenModel):
     at_risk_count: int = 0
     failed_count: int = 0
     blocked_count: int = 0
+    reliability_score: Optional[ReliabilityScore] = None
     circular_dependencies: List[List[str]] = Field(default_factory=list)
     recovery_waves: Dict[int, List[str]] = Field(default_factory=dict)
     critical_path: List[str] = Field(default_factory=list)

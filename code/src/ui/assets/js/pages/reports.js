@@ -52,6 +52,7 @@ export async function render(main, { params, ref, signal, navigate }) {
             h("div", null, verdictBadge(ms.overall_verdict, { lg: true })),
             h("div", null, h("h2", { text: `${ms.scenario_name} · ${ms.affected_workloads_count} workloads` }),
               h("p", { text: ms.bottleneck_summary || "" }),
+              ms.reliability_score ? h("p", { text: `Modeled reliability ${ms.reliability_score.value}/100 · ${ms.reliability_score.band} (readiness index)` }) : null,
               h("div.row", { style: { "margin-top": "8px" } }, breakdown.map(([v, n]) => h("span.chip", { text: `${v}: ${n}` })), h("span.chip", { text: `Critical path ${fmtMinutes(ms.critical_path_minutes)}` }))),
             h("div.ids", null, h("div.mono", { text: selected }), h("div", { text: fmtDate(sims.find((x) => x.simulation_id === selected)?.created_at) }))),
           card("Download or share", "Six formats from the same report. Nothing leaves this machine unless you send it.", downloadOptions(rep)),

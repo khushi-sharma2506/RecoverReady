@@ -157,6 +157,7 @@ def report_plan(run: EngineRun, workload_id: str) -> Dict[str, object]:
         "rejected_points": _rejected_points(o),
         "rejected_targets": _rejected_targets(o),
         "corrective_actions": list(o.actions),
+        "reliability_score": o.to_plan().reliability_score.model_dump(mode="json"),
         "explanation": o.explanation,
         "rule_trace": list(o.trace),
         "assumptions": _assumption_lines(run),
