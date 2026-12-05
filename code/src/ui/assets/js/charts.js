@@ -17,11 +17,19 @@ export const COMPONENTS = [
 export function responsive(draw, minWidth = 300) {
   const host = h("div.chart");
   let lastW = 0;
+  let first = true;
   const ro = new ResizeObserver((entries) => {
     const w = Math.floor(entries[0].contentRect.width);
     if (w > 0 && Math.abs(w - lastW) > 4) {
       lastW = w;
       mount(host, draw(Math.max(w, minWidth)));
+      if (first) {
+        // Draw in row by row the first time only; later re-renders (resize) appear at once.
+        first = false;
+        host.querySelectorAll(".mark").forEach((g, i) => g.style.setProperty("--i", String(Math.min(i, 24))));
+        host.classList.add("animate");
+        setTimeout(() => host.classList.remove("animate"), 2200);
+      }
     }
   });
   ro.observe(host);

@@ -1,57 +1,31 @@
 // Reports and audit: stored runs, the 15-section readiness report, downloads, and the hash-chained audit trail.
 import { api, items } from "../api.js";
 import { can } from "../state.js";
-import { h, mount, pageHead, card, callout, errorBox, emptyState, dataTable, openDrawer, verdictBadge, badge, toast, fmtDate, fmtMinutes } from "../dom.js";
+import { h, mount, pageHead, card, callout, errorBox, emptyState, dataTable, openDrawer, verdictBadge, badge, toast, tabs, fmtDate, fmtMinutes } from "../dom.js";
 import { renderResults } from "./results.js";
+import { downloadOptions, reportTabs } from "./report-kit.js";
 import { refreshAuditStatus } from "../main.js";
 
 export const title = "Reports and audit";
 const AUDIT_PAGE = 50;
 
-const sectionTitle = (key) => key.replace(/^\d+_/, "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()).replace(/\bRpo\b/i, "RPO").replace(/\bRto\b/i, "RTO");
-
-function brief(v) {
-  if (v == null) return "—";
-  if (Array.isArray(v)) return v.length && typeof v[0] !== "object" ? v.join(", ") : `${v.length} item(s)`;
-  if (typeof v === "object") return Object.entries(v).map(([k, x]) => `${k}: ${typeof x === "object" ? JSON.stringify(x) : x}`).join("; ");
-  if (typeof v === "boolean") return v ? "Yes" : "No";
-  return String(v);
-}
-
-/** Render any report section generically: dict -> key/value, list of rows -> table, list of text -> list. */
-function renderSection(value) {
-  if (Array.isArray(value)) {
-    if (!value.length) return h("p.muted", { text: "Nothing to report." });
-    if (typeof value[0] !== "object") return h("ol.list-actions", null, value.map((x) => h("li", { text: String(x) })));
-    const keys = Object.keys(value[0]).slice(0, 8);
-    return dataTable(keys.map((k) => ({
-      label: k.replace(/_/g, " "),
-      num: typeof value[0][k] === "number",
-      value: (r) => (k.endsWith("verdict") ? verdictBadge(r[k]) : /minutes$/.test(k) && typeof r[k] === "number" ? fmtMinutes(r[k]) : h("span.small", { text: brief(r[k]) })),
-    })), value);
-  }
-  if (value && typeof value === "object") {
-    return h("dl.kv", null, Object.entries(value).flatMap(([k, v]) => [
-      h("dt", { text: k.replace(/_/g, " ") }),
-      h("dd", null, k.endsWith("verdict") ? verdictBadge(v) : /minutes$/.test(k) && typeof v === "number" ? fmtMinutes(v)
-        : Array.isArray(v) && v.length && typeof v[0] === "object" ? renderSection(v) : brief(v)),
-    ]));
-  }
-  return h("p", { text: String(value ?? "—") });
-}
-
 export async function render(main, { params, ref, signal, navigate }) {
   let tab = params.tab === "audit" ? "audit" : "reports";
   const body = h("div");
-  const tabs = h("div.segmented", { role: "tablist", "aria-label": "View" },
-    [["reports", "Readiness reports"], ["audit", "Audit trail"]].map(([v, t]) => h("button", { type: "button", role: "tab", "aria-pressed": String(tab === v), "aria-selected": String(tab === v), text: t,
-      on: { click: (e) => { tab = v; for (const b of e.target.parentNode.children) { b.setAttribute("aria-pressed", String(b === e.target)); b.setAttribute("aria-selected", String(b === e.target)); } history.replaceState(null, "", `#/reports?tab=${v}`); draw(); } } })));
+  const viewTabs = tabs([["reports", "Readiness reports"], ["audit", "Audit trail"]], tab, (v) => {
+    tab = v;
+    history.replaceState(null, "", `#/reports?tab=${v}`);
+    draw();
+  }, { label: "View" });
 
   mount(main,
-    pageHead("Prove & govern", "Reports and audit", "Every run produces a readiness report. Every action, allowed or refused, lands in a tamper-evident audit chain.", tabs),
-    body);
+    pageHead("Prove & govern", "Reports and audit", "Every run produces a readiness report. Every action, allowed or refused, lands in a tamper-evident audit chain."),
+    h("div.stack", null, viewTabs, body));
 
-  async function draw() { if (tab === "audit") await drawAudit(); else await drawReports(); }
+  async function draw() {
+    if (tab === "audit") await drawAudit(); else await drawReports();
+    body.firstElementChild?.classList.add("tab-panel");
+  }
 
   /* ---------- reports ---------- */
   async function drawReports() {
@@ -73,28 +47,16 @@ export async function render(main, { params, ref, signal, navigate }) {
         const rep = await api.report(selected, { signal });
         const ms = rep.management_summary || {};
         const breakdown = Object.entries(ms.verdict_breakdown || {});
-        const sections = Object.entries(rep.sections || {}).sort((a, b) => parseInt(a[0], 10) - parseInt(b[0], 10));
-        const sectionHost = h("div");
-        let current = sections[0]?.[0];
-        const nav = h("div.pick-list", { style: { "max-height": "none" } });
-        const drawSection = () => {
-          mount(nav, sections.map(([k]) => h("button", { type: "button", "aria-pressed": String(k === current), on: { click: () => { current = k; drawSection(); } } },
-            h("span.nm", null, h("strong", { text: `${parseInt(k, 10)}. ${sectionTitle(k)}` })))));
-          mount(sectionHost, renderSection(rep.sections[current]));
-        };
-        drawSection();
-        const dl = (fmt, label) => h("a.btn.sm", { href: api.reportUrl(selected, fmt), download: "", rel: "noopener" }, label);
         mount(view,
           h("div.verdict-banner", { dataset: { tone: { Met: "good", "At risk": "warning", Failed: "serious", Blocked: "critical" }[ms.overall_verdict] || "neutral" } },
             h("div", null, verdictBadge(ms.overall_verdict, { lg: true })),
             h("div", null, h("h2", { text: `${ms.scenario_name} · ${ms.affected_workloads_count} workloads` }),
               h("p", { text: ms.bottleneck_summary || "" }),
               h("div.row", { style: { "margin-top": "8px" } }, breakdown.map(([v, n]) => h("span.chip", { text: `${v}: ${n}` })), h("span.chip", { text: `Critical path ${fmtMinutes(ms.critical_path_minutes)}` }))),
-            h("div.ids", null, h("div.mono", { text: selected }),
-              h("div.row", { style: { "margin-top": "8px", "justify-content": "flex-end" } }, dl("json", "JSON"), dl("html", "HTML"), dl("markdown", "Markdown")))),
-          card("Report sections", "The full technical report, section by section.", h("div.split", null, nav, sectionHost)),
-          h("details.card", null, h("summary", { style: { cursor: "pointer", "font-weight": "700" }, text: "Interactive results for this run" }),
-            h("div", { style: { "margin-top": "14px" } }, renderResults(rep.result, { ref, navigate }))));
+            h("div.ids", null, h("div.mono", { text: selected }), h("div", { text: fmtDate(sims.find((x) => x.simulation_id === selected)?.created_at) }))),
+          card("Download or share", "Six formats from the same report. Nothing leaves this machine unless you send it.", downloadOptions(rep)),
+          card("Readiness report", "The full technical report, section by section.",
+            reportTabs(rep, { extra: [["results", "Interactive results", null, () => renderResults(rep.result, { ref, navigate })]] })));
       } catch (err) {
         if (!signal.aborted) mount(view, errorBox(err));
       } finally { view.classList.remove("is-refreshing"); }

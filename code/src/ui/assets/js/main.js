@@ -1,7 +1,7 @@
-// App shell: hash router, identity, live API / audit-chain status, navigation and drawer wiring.
+// App shell: hash router, identity, live API / audit-chain status, tab bar and drawer wiring.
 import { api, items } from "./api.js";
 import { state, setIdentity, onChange, ROLE_LABEL } from "./state.js";
-import { $, $$, h, mount, toast, closeDrawer, errorBox, loadingCard, debounce } from "./dom.js";
+import { $, $$, h, mount, toast, closeDrawer, hideTooltip, errorBox, loadingCard, debounce } from "./dom.js";
 
 const PAGES = {
   overview: () => import("./pages/overview.js"),
@@ -51,17 +51,21 @@ async function route() {
   current = { cleanup: null, ctrl };
 
   closeDrawer();
-  closeNav();
-  for (const a of $$("#sidenav a[data-route]")) {
+  hideTooltip();
+  for (const a of $$("#tabbar a[data-route]")) {
     if (a.dataset.route === name) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
+  placeTabInk(true);
   const main = $("#main");
+  const samePage = main.dataset.page === name;
+  main.dataset.page = name;
   mount(main, loadingCard(4));
   try {
     const [mod, ref] = await Promise.all([PAGES[name](), loadRef()]);
     if (ctrl.signal.aborted) return;
     mount(main);
+    if (!samePage) enterAnimation(main);
     current.cleanup = await mod.render(main, { params, ref, signal: ctrl.signal, navigate, reloadRef: () => loadRef(true) });
     document.title = `${mod.title || "RecoverReady"} · RecoverReady`;
   } catch (err) {
@@ -73,16 +77,27 @@ async function route() {
   window.scrollTo({ top: 0 });
 }
 
-/* ---------- navigation drawer (small screens) ---------- */
-function openNav() {
-  $("#sidenav").classList.add("open");
-  $(".scrim").hidden = false;
-  $(".nav-toggle").setAttribute("aria-expanded", "true");
+/* ---------- tab bar: a sliding underline follows the current page ---------- */
+function placeTabInk(scrollIntoView = false) {
+  const bar = $("#tabbar");
+  const ink = $(".tab-ink", bar);
+  const a = $("a[aria-current='page']", bar);
+  if (!a || !a.offsetWidth) { ink.style.setProperty("width", "0px"); return; }
+  ink.style.setProperty("width", `${a.offsetWidth - 28}px`);
+  ink.style.setProperty("transform", `translateX(${a.offsetLeft + 14}px)`);
+  if (scrollIntoView && bar.scrollWidth > bar.clientWidth) {
+    bar.scrollTo({ left: a.offsetLeft - (bar.clientWidth - a.offsetWidth) / 2 });
+  }
 }
-function closeNav() {
-  $("#sidenav").classList.remove("open");
-  $(".scrim").hidden = true;
-  $(".nav-toggle").setAttribute("aria-expanded", "false");
+
+/** New page: header and blocks rise in turn. The class is dropped afterwards so re-renders inside the page stay still. */
+let enterTimer = null;
+function enterAnimation(main) {
+  main.classList.toggle("entering", false);
+  void main.offsetWidth; // restart the animation
+  main.classList.toggle("entering", true);
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => main.classList.toggle("entering", false), 1400);
 }
 
 /* ---------- live status ---------- */
@@ -146,12 +161,15 @@ function wireIdentity() {
 
 /* ---------- boot ---------- */
 function boot() {
-  $(".nav-toggle").addEventListener("click", () => ($("#sidenav").classList.contains("open") ? closeNav() : openNav()));
-  $(".scrim").addEventListener("click", () => { closeDrawer(); closeNav(); });
+  $(".scrim").addEventListener("click", closeDrawer);
   $("[data-close-drawer]").addEventListener("click", closeDrawer);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { closeDrawer(); closeNav(); }
+    if (e.key === "Escape") closeDrawer();
   });
+  window.addEventListener("resize", debounce(() => placeTabInk(), 120));
+  // Web fonts change tab widths once they load: measure again, then let the underline animate from then on.
+  const ready = document.fonts?.ready || Promise.resolve();
+  ready.then(() => { placeTabInk(true); requestAnimationFrame(() => $(".tab-ink").classList.toggle("no-anim", false)); });
   window.addEventListener("hashchange", route);
   wireIdentity();
   startPolling();

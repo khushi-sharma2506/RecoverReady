@@ -73,6 +73,32 @@ export function debounce(fn, ms) {
   };
 }
 
+/* ---------- motion ---------- */
+export const reducedMotion = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+/** Count a number up from zero into an element (ease-out). Shows the final value at once under reduced motion. */
+export function countUp(el, to, fmt = (n) => fmtInt(n), ms = 1000, delay = 0) {
+  if (to === null || to === undefined || !Number.isFinite(to) || reducedMotion()) { el.textContent = fmt(to); return el; }
+  el.textContent = fmt(0);
+  const start = () => {
+    const t0 = performance.now();
+    const tick = (t) => {
+      const k = Math.min(1, (t - t0) / ms);
+      el.textContent = fmt(k >= 1 ? to : to * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+  if (delay) setTimeout(start, delay); else start();
+  return el;
+}
+
+/** Give each element an index (CSS var --i) so stylesheet animations can stagger them. */
+export function stagger(nodes, start = 0, prop = "--i") {
+  nodes.forEach((n, i) => n && n.style && n.style.setProperty(prop, String(start + i)));
+  return nodes;
+}
+
 /* ---------- formatting ---------- */
 const nf0 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const nf1 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
@@ -257,7 +283,7 @@ export function closeDrawer() {
   if (!drawer.classList.contains("open")) return;
   drawer.classList.remove("open");
   drawer.setAttribute("aria-hidden", "true");
-  if (!$("#sidenav").classList.contains("open")) $(".scrim").hidden = true;
+  $(".scrim").hidden = true;
   if (lastFocus && lastFocus.focus) lastFocus.focus();
 }
 
@@ -292,6 +318,47 @@ export function chartTableToggle(renderChart, renderTable) {
   const toggle = h("div.segmented.view-toggle", { role: "group", "aria-label": "View as" }, btnChart, btnTable);
   draw();
   return { toggle, body, redraw: draw };
+}
+
+/**
+ * Underline tabs with a sliding indicator. list: [[value, label, count?]]. Arrow keys move between tabs.
+ * Returns the tab bar element; onChange(value) is called when the user picks a tab.
+ */
+export function tabs(list, current, onChange, { label = "Sections" } = {}) {
+  const ink = h("span.tabs-ink", { "aria-hidden": "true" });
+  const bar = h("div.tabs", { role: "tablist", "aria-label": label });
+  let value = current;
+  const buttons = list.map(([v, text, count]) => h("button.tabs-btn", {
+    type: "button", role: "tab", "aria-selected": String(v === value), tabindex: v === value ? "0" : "-1", dataset: { value: v },
+    on: { click: () => select(v, true) },
+  }, text, count !== undefined && count !== null ? h("span.count", { text: String(count) }) : null));
+  function place() {
+    const b = buttons.find((x) => x.dataset.value === value);
+    if (!b || !b.offsetWidth) return;
+    ink.style.setProperty("width", `${b.offsetWidth - 20}px`);
+    ink.style.setProperty("transform", `translateX(${b.offsetLeft + 10}px)`);
+  }
+  function select(v, fire) {
+    value = v;
+    for (const b of buttons) {
+      const on = b.dataset.value === v;
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    place();
+    if (fire) onChange(v);
+  }
+  bar.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const i = buttons.findIndex((b) => b.dataset.value === value);
+    const next = buttons[(i + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+    next.focus();
+    select(next.dataset.value, true);
+  });
+  bar.append(...buttons, ink);
+  new ResizeObserver(place).observe(bar);
+  bar.select = (v) => select(v, false);
+  return bar;
 }
 
 /** Simple data table. columns: [{label, value: row => node|string, num?}] */

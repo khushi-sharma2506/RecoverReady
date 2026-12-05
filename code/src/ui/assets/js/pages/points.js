@@ -1,6 +1,7 @@
 // Backup trust: which recovery points can be trusted for a scenario, and the rule behind each verdict.
 import { api, items } from "../api.js";
-import { h, s, mount, pageHead, card, callout, errorBox, dataTable, chartTableToggle, trustBadge, badge, openDrawer, withTooltip, toneIcon,
+import { state } from "../state.js";
+import { h, s, mount, pageHead, card, callout, errorBox, dataTable, chartTableToggle, trustBadge, badge, openDrawer, withTooltip, toneIcon, tabs,
   fmtMinutes, fmtInt, fmt1, fmtGB, fmtDate, TONE_COLOR, TRUST_TONE } from "../dom.js";
 import { responsive, TRUST_ORDER, trustStack } from "../charts.js";
 
@@ -77,7 +78,9 @@ function pointStrip(allPoints, scenario, days) {
 
 export async function render(main, { params, ref, signal }) {
   let wlId = ref.workloads.some((w) => w.workload_id === params.wl) ? params.wl : ref.workloads[0]?.workload_id;
-  let scenarioId = ref.scenarios.some((x) => x.scenario_id === params.scenario) ? params.scenario : "";
+  // Trust is always judged against an incident: the API leaves points unclassified without one.
+  const pickScenario = (id) => (ref.scenarios.some((x) => x.scenario_id === id) ? id : null);
+  let scenarioId = pickScenario(params.scenario) || pickScenario(state.selectedScenario) || ref.scenarios[0]?.scenario_id || "";
   let query = "";
   let ctrl = null;
 
@@ -85,8 +88,7 @@ export async function render(main, { params, ref, signal }) {
   const detail = h("div.stack");
   const estateHost = h("div");
 
-  const scenarioSel = h("select.select", { "aria-label": "Evaluate against scenario", on: { change: (e) => { scenarioId = e.target.value; sync(); load(); loadEstate(); } } },
-    h("option", { value: "", text: "No incident: standing trust" }),
+  const scenarioSel = h("select.select", { "aria-label": "Evaluate against scenario", on: { change: (e) => { scenarioId = e.target.value; state.selectedScenario = scenarioId; sync(); load(); loadEstate(); } } },
     ref.scenarios.map((x) => h("option", { value: x.scenario_id, selected: x.scenario_id === scenarioId, text: `${x.scenario_name} (${x.scenario_id})` })));
 
   const sync = () => history.replaceState(null, "", `#/points?wl=${encodeURIComponent(wlId)}${scenarioId ? `&scenario=${encodeURIComponent(scenarioId)}` : ""}`);
@@ -189,15 +191,28 @@ export async function render(main, { params, ref, signal }) {
           h("div.foot", { text: `Average job ${fmtMinutes(avgDur)} · ${failed.length} failed or warned` }))),
       card(`Trust mix · ${w.workload_id} ${w.workload_name}`, scenario ? `Evaluated against ${scenario.scenario_name}: points inside the compromise window are untrusted.` : "Standing trust, with no incident applied.",
         h("div.stack", null, mix, h("div.row", null, TRUST_ORDER.map((k) => h("span.badge", { dataset: { tone: TRUST_TONE[k] } }, toneIcon(TRUST_TONE[k]), `${k} · ${counts[k]}`))))),
-      card("Recovery point timeline", scenario ? "Window ends at the incident." : "Window ends at the newest point.", stripView.body, [windowSeg, stripView.toggle]),
-      card("Recovery points", "Newest first. Select a point for its full rule trace.", tableHost, filterSeg),
-      card("Failed and warning backup jobs", "Gaps here widen the data-loss window.", failed.length ? dataTable([
+      detailTabs([
+        ["timeline", "Timeline", null, card("Recovery point timeline", scenario ? "Window ends at the incident." : "Window ends at the newest point.", stripView.body, [windowSeg, stripView.toggle])],
+        ["points", "Recovery points", points.length, card("Recovery points", "Newest first. Select a point for its full rule trace.", tableHost, filterSeg)],
+        ["jobs", "Failed jobs", failed.length, card("Failed and warning backup jobs", "Gaps here widen the data-loss window.", failed.length ? dataTable([
         { label: "Job", value: (j) => h("span.mono", { text: j.job_id }) },
         { label: "Started", value: (j) => fmtDate(j.start_time) },
         { label: "Status", value: (j) => badge(j.status, j.status === "FAILED" ? "serious" : "warning") },
         { label: "Error", value: (j) => j.error_code || "—" },
         { label: "Target", value: (j) => j.target_id },
-      ], failed.slice(0, 12), { caption: "Failed jobs" }) : h("p.muted", { text: "Every backup job succeeded." })));
+      ], failed.slice(0, 12), { caption: "Failed jobs" }) : h("p.muted", { text: "Every backup job succeeded." }))],
+      ]));
+  }
+
+  /** Timeline, points and failed jobs as tabs, so one workload's detail fits on a screen. */
+  let lastTab = "timeline";
+  function detailTabs(panels) {
+    const host = h("div");
+    const show = (v) => { lastTab = v; mount(host, h("div.tab-panel", null, (panels.find((p) => p[0] === v) || panels[0])[3])); };
+    const start = panels.some((p) => p[0] === lastTab) ? lastTab : panels[0][0];
+    const bar = tabs(panels.map(([v, t, c]) => [v, t, c]), start, show, { label: "Workload detail" });
+    show(start);
+    return h("div.stack", { style: { gap: "14px" } }, bar, host);
   }
 
   /** Estate view for a scenario: trust mix of each affected workload (bounded to the scenario's scope). */
