@@ -1,0 +1,20 @@
+{
+  "status": "AT_RISK",
+  "workload_id": "WL001",
+  "scenario_id": "SCN001",
+  "recovery_point": "RP00002",
+  "recovery_target": "TGT004",
+  "rpo_met": false,
+  "rto_met": false,
+  "data_loss_minutes": 1440.0,
+  "estimated_rto_minutes": 68.7,
+  "risks": [
+    "RPO exceeded: 1440.0 > 15.0 minutes",
+    "RTO exceeded: 68.7 > 60.0 minutes"
+  ],
+  "corrective_actions": [
+    "Increase backup frequency or reduce the required data-loss window.",
+    "Increase effective bandwidth, restore throughput, or recovery concurrency."
+  ],
+  "controlled_restore_evidence": true
+}
