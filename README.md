@@ -67,6 +67,8 @@ docker run --rm --env-file .env.example -p 8080:8080 recoverready
 # Open http://localhost:8080 (UI) or http://localhost:8080/docs (OpenAPI)
 ```
 
+The example SQLite path is temporary. For retained simulation, restore, and audit records, point `RECOVERREADY_DB_PATH` at a writable mounted volume when deploying the container.
+
 ### Run Offline Tests inside Docker
 ```bash
 docker run --rm --network=none recoverready python -m pytest -q -p no:cacheprovider
@@ -80,9 +82,20 @@ pip install -r requirements.txt
 PYTHONPATH=. uvicorn src.main:app --host 0.0.0.0 --port 8080
 # The UI is served at http://localhost:8080 straight from code/src/ui (no build step)
 
-# 2. Tests
+# 2. Tests (from the repository root)
+cd ..
 python -m pytest code/test -v
 ```
+
+### Synthetic Exercise Data
+The restore smoke test uses tiny files for fast offline checks. To generate reproducible full-size mixed data on a machine with enough disk space, run from `code/`:
+
+```bash
+python -m src.sandbox.generate --profile small --total-gb 1 --seed 42 --output-dir ../artifacts/synthetic-small
+python -m src.sandbox.generate --profile medium --total-gb 20 --seed 42 --output-dir ../artifacts/synthetic-medium
+```
+
+Each output has a SHA-256 manifest, structured account/transaction rows, duplicate and compressible files, a random file, and change-activity markers. Generation refuses to overwrite a nonempty directory. These large exercises are optional and are not run during CI.
 
 ### API Endpoints
 - `GET /health` — Service health & dataset counts
@@ -92,6 +105,7 @@ python -m pytest code/test -v
 - `POST /api/v1/simulate`, `POST /api/v1/what-if`, `GET /api/v1/simulations`, `GET /api/v1/simulations/{simulation_id}`
 - `POST /api/v1/restore`, `POST /api/v1/restore/{restore_id}/approve`, `GET /api/v1/restores`, `GET /api/v1/restore/{restore_id}`, `GET /api/v1/restore/{restore_id}/validation`
 - `GET /api/v1/reports/{simulation_id}`, `/reports/{simulation_id}/json`, `/html`, `/markdown`
+- `GET /api/v1/reports/{simulation_id}/management/json`, `/management/html`, `/management/markdown` — concise one-page summary
 - `GET /api/v1/audit`, `GET /api/v1/audit/verify`
 
 ## Tech stack
@@ -101,8 +115,8 @@ python -m pytest code/test -v
 - **Testing & Tooling:** Pytest, Hypothesis, HTTPX, Ruff, Docker (single Python stage)
 
 ## Security
-- **Non-Production Only:** `SIMULATION_ONLY=true` is enforced fail-closed across adapters, engine, API routes, and sandbox restores. Secrets/config come strictly from environment variables (see `.env.example`); no credentials or production endpoints exist.
-- **Guardrails:** 4-role RBAC (`Viewer`, `AppOwner`, `BackupEngineer`, `RecoveryApprover`), four-eyes approval for controlled restores, idempotency keys, `RR-SYNTHETIC` payload watermarking, endpoint host allowlisting, and a SHA-256 hash-chained append-only audit trail.
+- **Non-Production Only:** `SIMULATION_ONLY=true` is enforced across adapters, engine, API routes, and sandbox restores. Secrets/config come from environment variables (see `.env.example`); no production endpoints exist.
+- **Guardrails:** 4-role permission checks (`Viewer`, `AppOwner`, `BackupEngineer`, `RecoveryApprover`), four-eyes approval for controlled restores, idempotency keys, `RR-SYNTHETIC` payload watermarking, endpoint host allowlisting, and a SHA-256 hash-chained audit trail. The default `RECOVERREADY_AUTH_MODE=demo` uses self-selected identities for the synthetic UI. For actor-bound API access set `RECOVERREADY_AUTH_MODE=token` and provide `RECOVERREADY_ACTOR_TOKENS_JSON` as a secret environment value mapping each actor to a role and random token; clients send `Authorization: Bearer <token>`. Token mode does not turn this prototype into a production identity system.
 - **Limitations:** Transfer and restore timings are modeled estimates (`P50`/`P90` ranges via Monte Carlo), not measured production timings; `MockBackupPlatformAdapter`, `MockCmdbAdapter`, and `MockTicketingAdapter` simulate external enterprise integrations; Restic CLI runs only when the `restic` binary is present on `PATH`, otherwise falling back to the isolated Python synthetic sandbox.
 
 ## Team

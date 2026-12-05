@@ -38,6 +38,7 @@ from src.guardrails import (
     enforce_simulation_only,
     validate_four_eyes_approval,
 )
+from src.guardrails.auth import AuthenticationError, authentication_mode, resolve_actor_role
 from src.models import (
     RestoreApprovalRequest,
     RestoreEvidence,
@@ -108,6 +109,14 @@ def _parse_role(x_role: Optional[str], default: Role = Role.BACKUP_ENGINEER) -> 
         return Role(x_role)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid X-Role '{x_role}': {exc}")
+
+
+def _actor_role(actor: str, claimed_role: Optional[Role], authorization: Optional[str], *,
+                default: Role = Role.BACKUP_ENGINEER) -> Role:
+    try:
+        return resolve_actor_role(actor, claimed_role, authorization, demo_default=default)
+    except AuthenticationError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
 
 
 def _raise_guardrail_http(exc: GuardrailViolationError) -> None:
@@ -185,6 +194,8 @@ def list_roles():
             for role, perms in ROLE_PERMISSIONS.items()
         ],
         "four_eyes": "A controlled restore needs an approver who is not the requester.",
+        "identity_mode": authentication_mode(),
+        "identity_note": "Demo roles are self-asserted; token mode binds actors to server-side credentials.",
     }
 
 
@@ -333,8 +344,9 @@ def run_simulation(
     request: SimulationRequest,
     x_actor: str = Header(default="simulator-user"),
     x_role: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    role = _parse_role(x_role, Role.BACKUP_ENGINEER)
+    role = _actor_role(x_actor, _parse_role(x_role) if x_role else None, authorization)
     result, _ = _execute_and_persist_simulation(
         request, actor=x_actor, role=role, permission=Permission.RUN_SIMULATION
     )
@@ -346,12 +358,9 @@ def run_what_if(
     request: WhatIfRequest,
     x_actor: str = Header(default="simulator-user"),
     x_role: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    role = _parse_role(x_role, Role.BACKUP_ENGINEER)
-    modified, _ = _execute_and_persist_simulation(
-        request, actor=x_actor, role=role, permission=Permission.RUN_WHAT_IF
-    )
-
+    role = _actor_role(x_actor, _parse_role(x_role) if x_role else None, authorization)
     baseline: Optional[SimulationResult] = None
     if request.baseline_simulation_id:
         baseline = get_store().get_simulation(request.baseline_simulation_id)
@@ -360,7 +369,13 @@ def run_what_if(
                 status_code=404,
                 detail=f"Baseline simulation '{request.baseline_simulation_id}' not found.",
             )
-    else:
+        if baseline.scenario_id != request.scenario_id:
+            raise HTTPException(status_code=400, detail="Baseline and what-if scenario must match.")
+    modified, _ = _execute_and_persist_simulation(
+        request, actor=x_actor, role=role, permission=Permission.RUN_WHAT_IF
+    )
+
+    if baseline is None:
         baseline_req = SimulationRequest(
             scenario_id=request.scenario_id,
             workload_ids=request.workload_ids,
@@ -376,6 +391,7 @@ def run_what_if(
         get_store().save_simulation(
             request.model_dump(mode="json"), modified_with_diff, rec["report_plans"]
         )
+        _ensure_reports(modified.simulation_id)
     return modified_with_diff
 
 
@@ -397,7 +413,14 @@ def get_simulation(simulation_id: str):
 def run_controlled_restore(
     request: RestoreRequest,
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    authorization: Optional[str] = Header(default=None),
 ):
+    _actor_role(request.requested_by, request.role, authorization)
+    if authentication_mode() == "token" and (request.execute_immediately or request.approved_by):
+        raise HTTPException(
+            status_code=403,
+            detail="Token mode requires a pending request and a separately authenticated approval.",
+        )
     audit = get_audit_log()
     try:
         enforce_simulation_only(
@@ -414,6 +437,13 @@ def run_controlled_restore(
     if idem:
         existing = get_store().get_restore_by_idempotency(idem)
         if existing is not None:
+            previous: RestoreRequest = existing["request"]
+            stable_fields = ("workload_id", "recovery_point_id", "target_id", "requested_by", "role", "scenario_id")
+            changed_core = any(getattr(previous, field) != getattr(request, field) for field in stable_fields)
+            changed_execution = request.execute_immediately and not previous.execute_immediately
+            changed_approver = bool(request.approved_by and request.approved_by != previous.approved_by)
+            if changed_core or changed_execution or changed_approver:
+                raise HTTPException(status_code=409, detail="Idempotency key belongs to a different restore request.")
             return existing["evidence"]
 
     bundle = get_bundle()
@@ -555,7 +585,12 @@ def run_controlled_restore(
 
 
 @router.post("/restore/{restore_id}/approve", response_model=RestoreEvidence)
-def approve_or_reject_restore(restore_id: str, approval: RestoreApprovalRequest):
+def approve_or_reject_restore(
+    restore_id: str, approval: RestoreApprovalRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    _actor_role(approval.approved_by, approval.approver_role, authorization,
+                default=Role.RECOVERY_APPROVER)
     rec = get_store().get_restore(restore_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="Restore request not found.")
@@ -696,17 +731,22 @@ def get_restore_validation(restore_id: str):
 
 
 def _ensure_reports(simulation_id: str) -> Dict[str, Any]:
-    reports = get_store().get_reports(simulation_id)
-    if reports is not None:
-        return reports
+    # Rebuild on read so what-if comparisons and later controlled restores appear in the report.
     rec = get_store().get_simulation_record(simulation_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="Simulation not found.")
     bundle = get_bundle()
     scenario = get_catalog_dataset().scenarios.get(rec["scenario_id"])
     deps = [d.model_dump(mode="json") for d in bundle.dependencies]
+    workload_ids = {p["workload_id"] for p in rec["report_plans"]}
+    evidence = [
+        restore.model_dump(mode="json")
+        for restore in get_store().list_restores(limit=10_000)
+        if restore.scenario_id == rec["scenario_id"] and restore.workload_id in workload_ids
+    ]
     reports = generate_simulation_reports(
-        rec["result"], scenario, rec["report_plans"], dependencies=deps
+        rec["result"], scenario, rec["report_plans"], dependencies=deps,
+        evidence_list=evidence,
     )
     get_store().save_reports(simulation_id, reports)
     return reports
@@ -715,6 +755,12 @@ def _ensure_reports(simulation_id: str) -> Dict[str, Any]:
 @router.get("/reports/{simulation_id}")
 def get_report(simulation_id: str, format: str = "json"):
     reports = _ensure_reports(simulation_id)
+    if format in ("management", "management_json"):
+        return reports["management_json"]
+    if format == "management_html":
+        return HTMLResponse(content=reports["management_html"])
+    if format in ("management_md", "management_markdown"):
+        return PlainTextResponse(content=reports["management_markdown"], media_type="text/markdown")
     if format == "html":
         return HTMLResponse(content=reports["technical_html"])
     if format in ("md", "markdown"):
@@ -763,6 +809,24 @@ def download_report_markdown(simulation_id: str):
             "Content-Disposition": f'attachment; filename="recoverready-{simulation_id}.md"'
         },
     )
+
+
+@router.get("/reports/{simulation_id}/management/json")
+def download_management_json(simulation_id: str):
+    reports = _ensure_reports(simulation_id)
+    return JSONResponse(content=reports["management_json"])
+
+
+@router.get("/reports/{simulation_id}/management/html")
+def download_management_html(simulation_id: str):
+    reports = _ensure_reports(simulation_id)
+    return HTMLResponse(content=reports["management_html"])
+
+
+@router.get("/reports/{simulation_id}/management/markdown")
+def download_management_markdown(simulation_id: str):
+    reports = _ensure_reports(simulation_id)
+    return PlainTextResponse(content=reports["management_markdown"], media_type="text/markdown")
 
 
 @router.get("/audit")

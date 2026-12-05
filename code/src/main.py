@@ -41,7 +41,7 @@ if _cors_origins:
         allow_origins=_cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "X-Role", "X-Actor", "Idempotency-Key"],
+        allow_headers=["Content-Type", "X-Role", "X-Actor", "Idempotency-Key", "Authorization"],
     )
 
 

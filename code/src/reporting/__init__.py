@@ -271,7 +271,10 @@ def generate_simulation_reports(
                 for p in plans
             ],
         },
-        "13_what_if_recommendations": res.get("corrective_actions", []),
+        "13_what_if_recommendations": {
+            "corrective_actions": res.get("corrective_actions", []),
+            "comparison": res.get("comparison"),
+        },
         "14_controlled_restore_evidence": evidence_items,
         "15_simulation_assumptions_and_limitations": {
             "simulation_only": True,
@@ -345,6 +348,8 @@ def generate_simulation_reports(
     )
     for act in res.get("corrective_actions", []):
         md_lines.append(f"- {act}")
+    if res.get("comparison"):
+        md_lines.extend(["", "### Baseline comparison", "```json", json.dumps(res["comparison"], indent=2), "```"])
     md_lines.extend(
         [
             "",
@@ -395,13 +400,69 @@ def generate_simulation_reports(
         f"<pre>{html.escape(json.dumps(sections, indent=2, default=str))}</pre></html>"
     )
 
+    # Keep this genuinely short: the detailed tables and evidence belong in the technical report.
+    completed = [e for e in evidence_items if e.get("status") == "COMPLETED" and e.get("hash_match")]
+    management = {
+        "simulation_id": res["simulation_id"],
+        "scenario_id": res["scenario_id"],
+        "scenario_name": res.get("scenario_name") or scn.get("scenario_name"),
+        "overall_verdict": res["overall_verdict"],
+        "affected_workloads_count": len(plans),
+        "verdict_breakdown": verdict_counts,
+        "critical_path_minutes": res.get("critical_path_minutes"),
+        "bottleneck_summary": res.get("bottleneck_summary", ""),
+        "top_actions": list(res.get("corrective_actions", []))[:3],
+        "validated_restores": len(completed),
+        "comparison_summary": (res.get("comparison") or {}).get("summary"),
+        "simulation_only": True,
+    }
+    counts = ", ".join(f"{name}: {count}" for name, count in verdict_counts.items()) or "No workloads"
+    management_md = "\n".join([
+        "# RecoverReady Management Summary",
+        "",
+        f"**{management['overall_verdict']}** | {management['scenario_name']} ({management['scenario_id']})",
+        "",
+        f"**Impact:** {management['affected_workloads_count']} workloads; {counts}.",
+        f"**Critical path:** {management['critical_path_minutes']} minutes.",
+        f"**Main bottleneck:** {management['bottleneck_summary']}",
+        f"**Validated synthetic restores:** {management['validated_restores']}.",
+        "",
+        "## Next actions",
+        *(f"- {action}" for action in management["top_actions"]),
+        *(["", f"**What-if change:** {management['comparison_summary']}"] if management["comparison_summary"] else []),
+        "",
+        "*All timings are modeled estimates from synthetic data; no production restore was performed.*",
+    ])
+    management_html = (
+        "<!doctype html><html lang='en'><meta charset='utf-8'>"
+        f"<title>RecoverReady Management Summary - {html.escape(str(management['simulation_id']))}</title>"
+        "<style>@page{size:A4;margin:14mm}body{font:15px system-ui,sans-serif;max-width:760px;"
+        "margin:2rem auto;line-height:1.4;color:#0f172a}h1{font-size:1.5rem}h2{font-size:1.1rem}"
+        "li{margin:.35rem 0}small{color:#475569}@media print{body{margin:0;font-size:11pt}}</style>"
+        "<h1>RecoverReady Management Summary</h1>"
+        f"<p><strong>{html.escape(str(management['overall_verdict']))}</strong> - "
+        f"{html.escape(str(management['scenario_name']))} "
+        f"({html.escape(str(management['scenario_id']))})</p>"
+        f"<p><strong>Impact:</strong> {management['affected_workloads_count']} workloads; "
+        f"{html.escape(counts)}.<br><strong>Critical path:</strong> "
+        f"{html.escape(str(management['critical_path_minutes']))} minutes.<br>"
+        f"<strong>Main bottleneck:</strong> {html.escape(str(management['bottleneck_summary']))}<br>"
+        f"<strong>Validated synthetic restores:</strong> {management['validated_restores']}.</p>"
+        "<h2>Next actions</h2><ol>"
+        + "".join(f"<li>{html.escape(str(action))}</li>" for action in management["top_actions"])
+        + "</ol>"
+        + (f"<p><strong>What-if change:</strong> {html.escape(str(management['comparison_summary']))}</p>"
+           if management["comparison_summary"] else "")
+        + "<small>All timings are modeled estimates from synthetic data; no production restore was performed.</small></html>"
+    )
+
     return {
         "simulation_id": res["simulation_id"],
         "technical_json": {"sections": sections, "result": res, "workload_plans": report_plans},
         "technical_markdown": technical_md,
         "technical_html": technical_html,
-        "management_json": sections["1_executive_summary"],
-        "management_markdown": technical_md,
-        "management_html": technical_html,
+        "management_json": management,
+        "management_markdown": management_md,
+        "management_html": management_html,
         "result": res,
     }
