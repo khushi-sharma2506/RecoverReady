@@ -1,6 +1,7 @@
 import hashlib
 import json
 import uuid
+from typing import Dict
 from fastapi import APIRouter, HTTPException
 from src.models import (
     RestoreEvidence,
@@ -13,6 +14,8 @@ from src.models import (
 
 router = APIRouter(prefix="/api/v1", tags=["RecoverReady"])
 
+SIMULATION_STORE: Dict[str, SimulationResult] = {}
+
 
 @router.get("/workloads")
 def list_workloads():
@@ -21,6 +24,16 @@ def list_workloads():
 
 @router.get("/scenarios")
 def list_scenarios():
+    return {"items": [], "total": 0}
+
+
+@router.get("/targets")
+def list_targets():
+    return {"items": [], "total": 0}
+
+
+@router.get("/dependencies")
+def list_dependencies():
     return {"items": [], "total": 0}
 
 
@@ -34,7 +47,7 @@ def run_simulation(request: SimulationRequest):
     inputs_hash = hashlib.sha256(
         json.dumps(request.model_dump(), sort_keys=True, default=str).encode()
     ).hexdigest()[:16]
-    return SimulationResult(
+    result = SimulationResult(
         simulation_id=f"SIM-{uuid.uuid4().hex[:8].upper()}",
         inputs_hash=inputs_hash,
         scenario_id=request.scenario_id,
@@ -42,11 +55,20 @@ def run_simulation(request: SimulationRequest):
         bottleneck_summary="Simulation engine not yet wired.",
         corrective_actions=["Wire engine module in code/src/engine/"],
     )
+    SIMULATION_STORE[result.simulation_id] = result
+    return result
 
 
 @router.post("/what-if", response_model=SimulationResult)
 def run_what_if(request: WhatIfRequest):
     return run_simulation(request)
+
+
+@router.get("/simulations/{simulation_id}", response_model=SimulationResult)
+def get_simulation(simulation_id: str):
+    if simulation_id not in SIMULATION_STORE:
+        raise HTTPException(status_code=404, detail="Simulation not found.")
+    return SIMULATION_STORE[simulation_id]
 
 
 @router.post("/restore", response_model=RestoreEvidence)
@@ -67,8 +89,10 @@ def run_controlled_restore(request: RestoreRequest):
 
 @router.get("/reports/{simulation_id}")
 def get_report(simulation_id: str, format: str = "json"):
+    if simulation_id not in SIMULATION_STORE:
+        raise HTTPException(status_code=404, detail="Simulation not found.")
     return {
         "simulation_id": simulation_id,
         "format": format,
-        "status": "Report generator not yet wired.",
+        "result": SIMULATION_STORE[simulation_id].model_dump(),
     }
