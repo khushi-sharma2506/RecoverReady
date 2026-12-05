@@ -4,6 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/code \
     APP_DATA_DIR=/app/data/data \
+    APP_SANDBOX_TMP_DIR=/tmp \
     SIMULATION_ONLY=true
 
 WORKDIR /app
@@ -11,10 +12,12 @@ COPY code/requirements.txt /app/code/requirements.txt
 RUN pip install --no-cache-dir -r /app/code/requirements.txt \
     && useradd --create-home --uid 10001 appuser
 
+# The UI is static HTML/CSS/ES modules under code/src/ui: no Node build stage needed.
 COPY code /app/code
 COPY docs /app/docs
 RUN python -m zipfile -e "/app/docs/Data and FAQs/data.zip" "/app/docs/Data and FAQs" \
-    && mkdir -p /app/data && ln -s "/app/docs/Data and FAQs/data" /app/data/data
+    && mkdir -p /app/data && ln -s "/app/docs/Data and FAQs/data" /app/data/data \
+    && chown -R appuser:appuser /app/code /app/data
 USER appuser
 
 EXPOSE 8080

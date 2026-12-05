@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
 
 
 class TrustState(str, Enum):
@@ -151,6 +151,12 @@ class WhatIfRequest(SimulationRequest):
     rpo_target_override_minutes: Optional[int] = Field(default=None, gt=0)
     rto_target_override_minutes: Optional[int] = Field(default=None, gt=0)
     break_cycle_edge: Optional[str] = None
+    baseline_simulation_id: Optional[str] = None
+    priority_overrides: Dict[str, int] = Field(default_factory=dict)
+    unavailable_regions_override: Optional[List[str]] = None
+    unavailable_targets_override: Optional[List[str]] = None
+    require_clean_room_override: Optional[bool] = None
+    scheduling_policy: Literal["tier_weighted", "rto_first", "size_first"] = "tier_weighted"
 
 
 class WorkloadRecoveryPlan(BaseModel):
@@ -158,26 +164,78 @@ class WorkloadRecoveryPlan(BaseModel):
     workload_name: str
     wave: int
     selected_recovery_point_id: Optional[str] = None
+    selected_recovery_point_time: Optional[datetime] = None
     selected_target_id: Optional[str] = None
     rpo_estimated_minutes: Optional[float] = None
+    rpo_objective_minutes: Optional[int] = None
+    rto_objective_minutes: Optional[int] = None
+    rpo_verdict: Optional[Verdict] = None
+    rto_verdict: Optional[Verdict] = None
+    restore_start_minutes: Optional[float] = None
+    restore_finish_minutes: Optional[float] = None
+    online_minutes: Optional[float] = None
+    effective_bandwidth_mbps: Optional[float] = None
+    transfer_volume_gb: Optional[float] = None
+    required_capacity_gb: Optional[float] = None
     rto_breakdown: RtoBreakdown = Field(default_factory=RtoBreakdown)
     verdict: Verdict
+    blocker: Optional[str] = None
     bottleneck: Optional[str] = None
     explanation: str
     rule_trace: List[str] = Field(default_factory=list)
+    rejected_points: List[Dict[str, Any]] = Field(default_factory=list)
+    target_checks: List[Dict[str, Any]] = Field(default_factory=list)
+    corrective_actions: List[str] = Field(default_factory=list)
+
+
+class WhatIfWorkloadDelta(BaseModel):
+    workload_id: str
+    workload_name: str
+    baseline_verdict: Verdict
+    modified_verdict: Verdict
+    baseline_rpo_minutes: Optional[float] = None
+    modified_rpo_minutes: Optional[float] = None
+    rpo_delta_minutes: Optional[float] = None
+    baseline_rto_minutes: Optional[float] = None
+    modified_rto_minutes: Optional[float] = None
+    rto_delta_minutes: Optional[float] = None
+    baseline_target_id: Optional[str] = None
+    modified_target_id: Optional[str] = None
+    changed: bool = False
+
+
+class WhatIfComparison(BaseModel):
+    baseline_simulation_id: str
+    modified_simulation_id: str
+    baseline_verdict: Verdict
+    modified_verdict: Verdict
+    status_changes: List[str] = Field(default_factory=list)
+    newly_eligible_targets: List[str] = Field(default_factory=list)
+    newly_ineligible_targets: List[str] = Field(default_factory=list)
+    bottleneck_before: str = ""
+    bottleneck_after: str = ""
+    critical_path_before: List[str] = Field(default_factory=list)
+    critical_path_after: List[str] = Field(default_factory=list)
+    workload_deltas: List[WhatIfWorkloadDelta] = Field(default_factory=list)
+    summary: str = ""
 
 
 class SimulationResult(BaseModel):
     simulation_id: str
     inputs_hash: str
     scenario_id: str
+    scenario_name: Optional[str] = None
     overall_verdict: Verdict
     circular_dependencies: List[List[str]] = Field(default_factory=list)
     recovery_waves: Dict[int, List[str]] = Field(default_factory=dict)
     critical_path: List[str] = Field(default_factory=list)
+    critical_path_minutes: Optional[float] = None
     workload_plans: List[WorkloadRecoveryPlan] = Field(default_factory=list)
+    target_utilization: List[Dict[str, Any]] = Field(default_factory=list)
     bottleneck_summary: str
     corrective_actions: List[str] = Field(default_factory=list)
+    assumptions: Dict[str, Any] = Field(default_factory=dict)
+    comparison: Optional[WhatIfComparison] = None
     simulation_only: bool = True
 
 
@@ -188,6 +246,21 @@ class RestoreRequest(BaseModel):
     requested_by: str
     approved_by: Optional[str] = None
     role: Role = Role.BACKUP_ENGINEER
+    scenario_id: Optional[str] = None
+    idempotency_key: Optional[str] = None
+    execute_immediately: bool = True
+
+
+class RestoreApprovalRequest(BaseModel):
+    approved_by: str
+    approver_role: Role = Role.RECOVERY_APPROVER
+    decision: Literal["APPROVE", "REJECT"]  # required: anything else is rejected, never treated as approval
+    comment: Optional[str] = None
+
+    @field_validator("decision", mode="before")
+    @classmethod
+    def _normalise_decision(cls, value: Any) -> Any:
+        return value.strip().upper() if isinstance(value, str) else value
 
 
 class RestoreEvidence(BaseModel):
@@ -196,9 +269,16 @@ class RestoreEvidence(BaseModel):
     recovery_point_id: str
     target_id: str
     status: str
+    requested_by: Optional[str] = None
+    approved_by: Optional[str] = None
+    scenario_id: Optional[str] = None
     sha256_before: Optional[str] = None
     sha256_after: Optional[str] = None
     hash_match: bool = False
     elapsed_seconds: float = 0.0
     checks: Dict[str, Any] = Field(default_factory=dict)
+    logs: List[str] = Field(default_factory=list)
+    watermark: str = "RR-SYNTHETIC"
+    sandbox_mode: str = "isolated_synthetic_sandbox"
+    created_at: Optional[datetime] = None
     audit_hash: str = ""

@@ -8,3 +8,5 @@
 *.pyc
 .env
 artifacts
+**/node_modules
+code/src/ui/dist

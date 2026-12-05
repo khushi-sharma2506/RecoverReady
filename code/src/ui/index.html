@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <title>RecoverReady · Recovery Readiness Simulator</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/css/app.css">
+  <script type="module" src="/assets/js/main.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar" role="banner">
+    <button class="icon-btn nav-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidenav">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a class="brand" href="#/overview" aria-label="RecoverReady home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7"/>
+        <path d="M9 17.5a7 7 0 1 1 2.05 4.95" />
+        <path d="M8 23v-5h5" />
+      </svg>
+      <span class="brand-text"><strong>RecoverReady</strong><span>Recovery readiness simulator</span></span>
+    </a>
+    <div class="topbar-status" aria-live="polite">
+      <span class="pill pill-sim" title="No production systems are touched. All data is synthetic.">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 2.5 4v4c0 3.2 2.3 5.7 5.5 6.5 3.2-.8 5.5-3.3 5.5-6.5V4z"/></svg>
+        Simulation only · synthetic data
+      </span>
+      <span class="pill pill-live" id="api-status" data-state="checking">
+        <span class="dot" aria-hidden="true"></span><span class="label">Checking API…</span>
+      </span>
+      <span class="pill pill-audit" id="audit-status" data-state="checking">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 7V5a3 3 0 0 1 6 0v2M4 7h8v6.5H4z"/></svg>
+        <span class="label">Audit chain…</span>
+      </span>
+    </div>
+    <div class="identity">
+      <label class="identity-field">
+        <span>Acting as</span>
+        <input id="actor-input" type="text" maxlength="40" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="identity-field">
+        <span>Role</span>
+        <select id="role-select">
+          <option value="Viewer">Viewer</option>
+          <option value="AppOwner">Application owner</option>
+          <option value="BackupEngineer">Backup engineer</option>
+          <option value="RecoveryApprover">Recovery approver</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidenav" id="sidenav" aria-label="Primary">
+      <p class="nav-heading">Plan</p>
+      <a href="#/overview" data-route="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4zm10 7h6v-9h-6zM4 20h6v-4H4zm10-11h6V4h-6z"/></svg>Estate overview</a>
+      <a href="#/simulate" data-route="simulate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Scenario simulator</a>
+      <a href="#/what-if" data-route="what-if"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>What-if lab</a>
+      <p class="nav-heading">Investigate</p>
+      <a href="#/points" data-route="points"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Backup trust</a>
+      <a href="#/dependencies" data-route="dependencies"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11 16.5 7M7.5 13l9 4"/></svg>Dependencies</a>
+      <p class="nav-heading">Prove &amp; govern</p>
+      <a href="#/restore" data-route="restore"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/></svg>Controlled restore</a>
+      <a href="#/reports" data-route="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>Reports &amp; audit</a>
+      <div class="nav-foot">
+        <p>All results are modelled estimates from synthetic inventory. No production system is contacted and no real restore is performed.</p>
+      </div>
+    </nav>
+    <div class="scrim" hidden></div>
+    <main id="main" class="main" tabindex="-1"></main>
+  </div>
+
+  <aside class="drawer" id="drawer" aria-hidden="true" aria-labelledby="drawer-title" role="dialog" aria-modal="true">
+    <div class="drawer-head">
+      <h2 id="drawer-title"></h2>
+      <button class="icon-btn" type="button" data-close-drawer aria-label="Close panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>
