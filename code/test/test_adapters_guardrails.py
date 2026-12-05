@@ -54,7 +54,7 @@ def test_load_all_seven_synthetic_datasets():
     assert len(bundle.recovery_targets) == 4
     assert len(bundle.recovery_points) == 1499
     assert len(bundle.backup_history) == 1683
-    assert len(bundle.scenarios) == 13  # organiser SCN001-005 + extended SCN006-013
+    assert {f"SCN00{i}" for i in range(1, 6)} <= {sc.scenario_id for sc in bundle.scenarios}  # the zip has 5; a local data folder may add more
 
     # Verify cross-CSV join: recovery_point -> job -> target
     target = bundle.resolve_target_for_recovery_point("RP00001")
@@ -311,7 +311,7 @@ def test_additional_guardrail_and_adapter_edge_cases(monkeypatch: pytest.MonkeyP
     assert verify_synthetic_watermark(bundle) == SYNTHETIC_WATERMARK
 
     backup_api = MockBackupPlatformAdapter(bundle=bundle)
-    assert len(backup_api.list_scenarios()) == 13
+    assert len(backup_api.list_scenarios()) == len(bundle.scenarios)
     assert backup_api.get_scenario("SCN001") is not None
 
     # Allow 'data-protection', block '/prod/'
