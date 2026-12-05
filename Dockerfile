@@ -12,9 +12,9 @@ RUN pip install --no-cache-dir -r /app/code/requirements.txt \
     && useradd --create-home --uid 10001 appuser
 
 COPY code /app/code
-COPY data/data /app/data/data
 COPY docs /app/docs
-COPY ["data/data", "/app/docs/Data and FAQs/data/"]
+RUN python -m zipfile -e "/app/docs/Data and FAQs/data.zip" "/app/docs/Data and FAQs" \
+    && mkdir -p /app/data && ln -s "/app/docs/Data and FAQs/data" /app/data/data
 USER appuser
 
 EXPOSE 8080
