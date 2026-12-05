@@ -1,8 +1,10 @@
-"""Technical and management reports from an explainable plan."""
+"""Technical and management reports from explainable simulation runs and plans."""
+
+from __future__ import annotations
 
 import html
 import json
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 
 def _as_dict(value: Any) -> dict:
@@ -22,7 +24,8 @@ def _normalized(plan: dict) -> dict:
         "scenario_id": str(plan.get("scenario_id", "UNKNOWN")),
         "selected_recovery_point_id": plan.get("selected_recovery_point_id"),
         "target_id": plan.get("target_id"),
-        "rpo_met": plan.get("rpo_met"), "rto_met": plan.get("rto_met"),
+        "rpo_met": plan.get("rpo_met"),
+        "rto_met": plan.get("rto_met"),
         "data_loss_minutes": plan.get("data_loss_minutes"),
         "timing": timing,
         "reasons": plan.get("reasons") or [],
@@ -34,18 +37,31 @@ def _normalized(plan: dict) -> dict:
 
 def _summary(plan: dict, evidence: dict | None) -> dict:
     return {
-        "status": plan["status"], "workload_id": plan["workload_id"],
-        "scenario_id": plan["scenario_id"], "recovery_point": plan["selected_recovery_point_id"],
-        "recovery_target": plan["target_id"], "rpo_met": plan["rpo_met"],
-        "rto_met": plan["rto_met"], "data_loss_minutes": plan["data_loss_minutes"],
+        "status": plan["status"],
+        "workload_id": plan["workload_id"],
+        "scenario_id": plan["scenario_id"],
+        "recovery_point": plan["selected_recovery_point_id"],
+        "recovery_target": plan["target_id"],
+        "rpo_met": plan["rpo_met"],
+        "rto_met": plan["rto_met"],
+        "data_loss_minutes": plan["data_loss_minutes"],
         "estimated_rto_minutes": plan["timing"].get("estimated_rto_minutes"),
-        "risks": (plan["reasons"] or ["No modeled blockers; perform a real exercise before production use."])[:3],
-        "corrective_actions": (plan["corrective_actions"] or ["Continue periodic controlled recovery tests."])[:3],
-        "controlled_restore_evidence": evidence.get("all_passed", "Not run") if evidence else "Not run",
+        "risks": (
+            plan["reasons"]
+            or ["No modeled blockers; perform a real exercise before production use."]
+        )[:3],
+        "corrective_actions": (
+            plan["corrective_actions"]
+            or ["Continue periodic controlled recovery tests."]
+        )[:3],
+        "controlled_restore_evidence": (
+            evidence.get("all_passed", "Not run") if evidence else "Not run"
+        ),
     }
 
 
 def generate_reports(plan: dict, evidence: dict | None = None) -> dict:
+    """Generate 6 report artifacts for a single workload plan (backwards-compatible)."""
     original_plan = _as_dict(plan)
     evidence = _as_dict(evidence) if evidence is not None else None
     plan = _normalized(original_plan)
@@ -56,12 +72,24 @@ def generate_reports(plan: dict, evidence: dict | None = None) -> dict:
         f"Status: **{plan['status']}** | Workload: {plan['workload_id']} | Scenario: {plan['scenario_id']}\n\n"
         f"Recovery point: {plan['selected_recovery_point_id'] or 'none'}; target: {plan['target_id'] or 'none'}\n\n"
         f"RPO met: {plan['rpo_met']}; RTO met: {plan['rto_met']}\n\n"
-        "## Recovery sequence\n\n" + " → ".join(plan["recovery_sequence"]) + "\n\n"
-        "## Risks\n\n" + "\n".join(f"- {r}" for r in summary["risks"]) + "\n\n"
-        "## Corrective actions\n\n" + "\n".join(f"- {a}" for a in summary["corrective_actions"]) + "\n\n"
-        "## Timing model\n\n```json\n" + json.dumps(plan["timing"], indent=2) + "\n```\n\n"
-        "## Assumptions\n\n" + "\n".join(f"- {a}" for a in plan["assumptions"]) + "\n\n"
-        "## Controlled restore evidence\n\n```json\n" + json.dumps(evidence, indent=2) + "\n```\n"
+        "## Recovery sequence\n\n"
+        + " → ".join(plan["recovery_sequence"])
+        + "\n\n"
+        "## Risks\n\n"
+        + "\n".join(f"- {r}" for r in summary["risks"])
+        + "\n\n"
+        "## Corrective actions\n\n"
+        + "\n".join(f"- {a}" for a in summary["corrective_actions"])
+        + "\n\n"
+        "## Timing model\n\n```json\n"
+        + json.dumps(plan["timing"], indent=2)
+        + "\n```\n\n"
+        "## Assumptions\n\n"
+        + "\n".join(f"- {a}" for a in plan["assumptions"])
+        + "\n\n"
+        "## Controlled restore evidence\n\n```json\n"
+        + json.dumps(evidence, indent=2)
+        + "\n```\n"
     )
     management_md = (
         "# RecoverReady Management Summary\n\n"
@@ -69,8 +97,12 @@ def generate_reports(plan: dict, evidence: dict | None = None) -> dict:
         f"Data loss: {summary['data_loss_minutes']} minutes (RPO met: {summary['rpo_met']}). "
         f"Estimated recovery: {summary['estimated_rto_minutes']} minutes (RTO met: {summary['rto_met']}).\n\n"
         f"Recovery point: {summary['recovery_point'] or 'none'}; location: {summary['recovery_target'] or 'none'}.\n\n"
-        "## Risks\n\n" + "\n".join(f"- {r}" for r in summary["risks"]) + "\n\n"
-        "## Next actions\n\n" + "\n".join(f"- {a}" for a in summary["corrective_actions"]) + "\n\n"
+        "## Risks\n\n"
+        + "\n".join(f"- {r}" for r in summary["risks"])
+        + "\n\n"
+        "## Next actions\n\n"
+        + "\n".join(f"- {a}" for a in summary["corrective_actions"])
+        + "\n\n"
         f"Synthetic controlled restores passed: {summary['controlled_restore_evidence']}.\n"
     )
     management_html = (
@@ -95,10 +127,281 @@ def generate_reports(plan: dict, evidence: dict | None = None) -> dict:
         "<!doctype html><html lang='en'><meta charset='utf-8'><title>RecoverReady Technical Report</title>"
         "<style>body{font:15px system-ui;max-width:950px;margin:2rem auto}pre{white-space:pre-wrap;word-break:break-word}</style>"
         "<h1>RecoverReady Technical Report</h1><pre>"
-        + html.escape(json.dumps(technical, indent=2, default=str)) + "</pre></html>"
+        + html.escape(json.dumps(technical, indent=2, default=str))
+        + "</pre></html>"
     )
     return {
-        "technical_json": technical, "technical_markdown": technical_md, "technical_html": technical_html,
-        "management_json": summary, "management_markdown": management_md,
+        "technical_json": technical,
+        "technical_markdown": technical_md,
+        "technical_html": technical_html,
+        "management_json": summary,
+        "management_markdown": management_md,
         "management_html": management_html,
+    }
+
+
+def generate_simulation_reports(
+    simulation_result: Any,
+    scenario: Any,
+    report_plans: List[Dict[str, Any]],
+    *,
+    dependencies: Optional[List[Dict[str, Any]]] = None,
+    evidence_list: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Generate full 15-section simulation reports in JSON, Markdown, and HTML."""
+    res = _as_dict(simulation_result)
+    scn = _as_dict(scenario)
+    plans = res.get("workload_plans", [])
+    evidence_items = [_as_dict(e) for e in (evidence_list or [])]
+
+    verdict_counts: Dict[str, int] = {}
+    for p in plans:
+        v = str(p.get("verdict", "Unknown"))
+        verdict_counts[v] = verdict_counts.get(v, 0) + 1
+
+    rpo_table = [
+        {
+            "workload_id": p["workload_id"],
+            "workload_name": p["workload_name"],
+            "selected_recovery_point_id": p.get("selected_recovery_point_id"),
+            "data_loss_minutes": p.get("rpo_estimated_minutes"),
+            "rpo_objective_minutes": p.get("rpo_objective_minutes"),
+            "rpo_verdict": p.get("rpo_verdict"),
+        }
+        for p in plans
+    ]
+    rto_table = [
+        {
+            "workload_id": p["workload_id"],
+            "workload_name": p["workload_name"],
+            "target_id": p.get("selected_target_id"),
+            "wave": p.get("wave"),
+            "rto_objective_minutes": p.get("rto_objective_minutes"),
+            "rto_verdict": p.get("rto_verdict"),
+            "breakdown": p.get("rto_breakdown"),
+            "restore_start_minutes": p.get("restore_start_minutes"),
+            "restore_finish_minutes": p.get("restore_finish_minutes"),
+            "online_minutes": p.get("online_minutes"),
+        }
+        for p in plans
+    ]
+
+    sections = {
+        "1_executive_summary": {
+            "simulation_id": res["simulation_id"],
+            "scenario_id": res["scenario_id"],
+            "scenario_name": res.get("scenario_name") or scn.get("scenario_name"),
+            "overall_verdict": res["overall_verdict"],
+            "affected_workloads_count": len(plans),
+            "verdict_breakdown": verdict_counts,
+            "critical_path": res.get("critical_path", []),
+            "critical_path_minutes": res.get("critical_path_minutes"),
+            "bottleneck_summary": res.get("bottleneck_summary", ""),
+            "simulation_only": True,
+        },
+        "2_scenario_description": {
+            "scenario_id": scn.get("scenario_id"),
+            "scenario_name": scn.get("scenario_name"),
+            "scenario_type": scn.get("scenario_type"),
+            "description": scn.get("description"),
+            "incident_time": scn.get("incident_time"),
+            "compromise_start_time": scn.get("compromise_start_time"),
+            "unavailable_regions": scn.get("unavailable_regions", []),
+            "unavailable_targets": scn.get("unavailable_targets", []),
+            "required_target_type": scn.get("required_target_type"),
+        },
+        "3_incident_impact": {
+            "affected_workloads": scn.get("affected_workloads", []),
+            "blocked_workloads": [p["workload_id"] for p in plans if p.get("verdict") == "Blocked"],
+            "failed_workloads": [p["workload_id"] for p in plans if p.get("verdict") == "Failed"],
+            "at_risk_workloads": [p["workload_id"] for p in plans if p.get("verdict") == "At risk"],
+            "met_workloads": [p["workload_id"] for p in plans if p.get("verdict") == "Met"],
+        },
+        "4_affected_workloads": [
+            {
+                "workload_id": p["workload_id"],
+                "workload_name": p["workload_name"],
+                "wave": p["wave"],
+                "verdict": p["verdict"],
+                "blocker": p.get("blocker"),
+                "explanation": p["explanation"],
+            }
+            for p in plans
+        ],
+        "5_backup_trust_assessment": [
+            {
+                "workload_id": p["workload_id"],
+                "selected_recovery_point_id": p.get("selected_recovery_point_id"),
+                "rejected_points": p.get("rejected_points", []),
+            }
+            for p in plans
+        ],
+        "6_recovery_point_selection": [
+            {
+                "workload_id": p["workload_id"],
+                "selected_recovery_point_id": p.get("selected_recovery_point_id"),
+                "selected_recovery_point_time": p.get("selected_recovery_point_time"),
+                "blocker": p.get("blocker"),
+            }
+            for p in plans
+        ],
+        "7_recovery_target_eligibility": [
+            {
+                "workload_id": p["workload_id"],
+                "selected_target_id": p.get("selected_target_id"),
+                "target_checks": p.get("target_checks", []),
+            }
+            for p in plans
+        ],
+        "8_dependency_analysis": {
+            "recovery_waves": res.get("recovery_waves", {}),
+            "circular_dependencies": res.get("circular_dependencies", []),
+            "critical_path": res.get("critical_path", []),
+            "critical_path_minutes": res.get("critical_path_minutes"),
+            "edges": dependencies or [],
+        },
+        "9_recovery_schedule": res.get("target_utilization", []),
+        "10_rpo_analysis": rpo_table,
+        "11_rto_analysis": rto_table,
+        "12_bottleneck_analysis": {
+            "summary": res.get("bottleneck_summary", ""),
+            "target_utilization": res.get("target_utilization", []),
+            "per_workload_bottleneck": [
+                {"workload_id": p["workload_id"], "bottleneck": p.get("bottleneck")}
+                for p in plans
+            ],
+        },
+        "13_what_if_recommendations": res.get("corrective_actions", []),
+        "14_controlled_restore_evidence": evidence_items,
+        "15_simulation_assumptions_and_limitations": {
+            "simulation_only": True,
+            "watermark": "RR-SYNTHETIC",
+            "assumptions": res.get("assumptions", {}),
+            "limitations": [
+                "All calculations operate on synthetic data and modeled transfer/restore profiles.",
+                "RTO estimates reflect modeled discrete-event contention, not live production timings.",
+                "Controlled restores execute inside isolated temporary clean-room directories.",
+            ],
+        },
+    }
+
+    md_lines = [
+        f"# RecoverReady Simulation Report — {res['simulation_id']}",
+        "",
+        f"**Scenario:** {scn.get('scenario_id')} — {scn.get('scenario_name')} | **Overall Verdict:** {res['overall_verdict']} | **Mode:** SIMULATION_ONLY (RR-SYNTHETIC)",
+        "",
+        "## 1. Executive Summary",
+        f"- Affected workloads: {len(plans)} ({json.dumps(verdict_counts)})",
+        f"- Critical path: {' -> '.join(res.get('critical_path', [])) or 'N/A'} ({res.get('critical_path_minutes')} min)",
+        f"- Bottleneck: {res.get('bottleneck_summary', '')}",
+        "",
+        "## 2. Scenario Description",
+        f"- Type: `{scn.get('scenario_type')}` | Incident time: `{scn.get('incident_time')}`",
+        f"- Unavailable regions: {scn.get('unavailable_regions', [])} | Unavailable targets: {scn.get('unavailable_targets', [])}",
+        f"- Description: {scn.get('description')}",
+        "",
+        "## 3. Incident Impact & 4. Affected Workloads",
+        "| Workload | Wave | Selected RP | Target | RPO (est/obj min) | RTO (est/obj min) | Verdict |",
+        "|---|---:|---|---|---:|---:|---|",
+    ]
+    for p in plans:
+        rto_tot = p.get("rto_breakdown", {}).get("total_minutes", 0.0)
+        md_lines.append(
+            f"| {p['workload_id']} ({p['workload_name']}) | {p['wave']} | "
+            f"{p.get('selected_recovery_point_id') or 'None'} | {p.get('selected_target_id') or 'None'} | "
+            f"{p.get('rpo_estimated_minutes') or 'N/A'} / {p.get('rpo_objective_minutes') or 'N/A'} | "
+            f"{rto_tot} / {p.get('rto_objective_minutes') or 'N/A'} | **{p['verdict']}** |"
+        )
+    md_lines.extend(
+        [
+            "",
+            "## 5. Backup Trust Assessment & 6. Recovery-Point Selection",
+        ]
+    )
+    for p in plans:
+        md_lines.append(f"- **{p['workload_id']}**: selected `{p.get('selected_recovery_point_id') or 'NONE'}` — {p['explanation']}")
+    md_lines.extend(
+        [
+            "",
+            "## 7. Recovery-Target Eligibility",
+            "```json",
+            json.dumps(sections["7_recovery_target_eligibility"], indent=2),
+            "```",
+            "",
+            "## 8. Dependency Analysis & 9. Recovery Schedule",
+            f"- Recovery waves: `{json.dumps(res.get('recovery_waves', {}))}`",
+            f"- Circular dependencies: `{json.dumps(res.get('circular_dependencies', []))}`",
+            "",
+            "## 10. RPO Analysis & 11. RTO Analysis",
+            "```json",
+            json.dumps({"rpo": rpo_table, "rto": rto_table}, indent=2),
+            "```",
+            "",
+            "## 12. Bottleneck Analysis",
+            res.get("bottleneck_summary", ""),
+            "",
+            "## 13. What-If Recommendations",
+        ]
+    )
+    for act in res.get("corrective_actions", []):
+        md_lines.append(f"- {act}")
+    md_lines.extend(
+        [
+            "",
+            "## 14. Controlled Restore Evidence",
+            "```json",
+            json.dumps(evidence_items, indent=2, default=str),
+            "```",
+            "",
+            "## 15. Simulation Assumptions and Limitations",
+            "- Synthetic simulation only (`SIMULATION_ONLY=true`, watermark `RR-SYNTHETIC`).",
+            "- Modeled RTO estimates distinguish P50/P90 uncertainty ranges from measured timings.",
+        ]
+    )
+    technical_md = "\n".join(md_lines)
+
+    rows_html = "".join(
+        "<tr>"
+        f"<td>{html.escape(p['workload_id'])} — {html.escape(p['workload_name'])}</td>"
+        f"<td>{p['wave']}</td>"
+        f"<td>{html.escape(str(p.get('selected_recovery_point_id') or 'None'))}</td>"
+        f"<td>{html.escape(str(p.get('selected_target_id') or 'None'))}</td>"
+        f"<td>{html.escape(str(p.get('rpo_estimated_minutes') or 'N/A'))} / {html.escape(str(p.get('rpo_objective_minutes') or 'N/A'))}</td>"
+        f"<td>{html.escape(str(p.get('rto_breakdown', {}).get('total_minutes', 0.0)))} / {html.escape(str(p.get('rto_objective_minutes') or 'N/A'))}</td>"
+        f"<td><strong>{html.escape(p['verdict'])}</strong></td>"
+        "</tr>"
+        for p in plans
+    )
+    actions_html = "".join(
+        f"<li>{html.escape(a)}</li>" for a in res.get("corrective_actions", [])
+    )
+    technical_html = (
+        "<!doctype html><html lang='en'><meta charset='utf-8'>"
+        f"<title>RecoverReady Report — {html.escape(res['simulation_id'])}</title>"
+        "<style>body{font:14px system-ui,sans-serif;max-width:1100px;margin:2rem auto;color:#0f172a;line-height:1.45}"
+        "table{width:100%;border-collapse:collapse;margin:1rem 0}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left}"
+        "th{background:#f1f5f9}.badge{display:inline-block;padding:2px 8px;border-radius:4px;background:#e2e8f0;font-weight:600}</style>"
+        f"<h1>RecoverReady Cyber Recovery Report — {html.escape(res['simulation_id'])}</h1>"
+        f"<p><span class='badge'>{html.escape(res['overall_verdict'])}</span> "
+        f"Scenario: <strong>{html.escape(str(scn.get('scenario_id')))} ({html.escape(str(scn.get('scenario_name')))})</strong> | "
+        f"Mode: <code>SIMULATION_ONLY</code></p>"
+        f"<h2>1. Executive Summary &amp; Bottleneck</h2><p>{html.escape(res.get('bottleneck_summary', ''))}</p>"
+        f"<h2>2–4. Affected Workloads, RPO &amp; RTO</h2>"
+        "<table><thead><tr><th>Workload</th><th>Wave</th><th>Recovery Point</th><th>Target</th>"
+        "<th>RPO (est/obj min)</th><th>RTO (est/obj min)</th><th>Verdict</th></tr></thead>"
+        f"<tbody>{rows_html}</tbody></table>"
+        f"<h2>13. Recommendations</h2><ul>{actions_html}</ul>"
+        "<h2>15. Assumptions &amp; Full JSON Appendix</h2>"
+        f"<pre>{html.escape(json.dumps(sections, indent=2, default=str))}</pre></html>"
+    )
+
+    return {
+        "simulation_id": res["simulation_id"],
+        "technical_json": {"sections": sections, "result": res, "workload_plans": report_plans},
+        "technical_markdown": technical_md,
+        "technical_html": technical_html,
+        "management_json": sections["1_executive_summary"],
+        "management_markdown": technical_md,
+        "management_html": technical_html,
+        "result": res,
     }

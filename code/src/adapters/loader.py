@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import os
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -21,18 +23,22 @@ from src.models import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DATA_DIR = REPO_ROOT / "docs" / "Data and FAQs" / "data"
+DEFAULT_DATA_ZIP = REPO_ROOT / "docs" / "Data and FAQs" / "data.zip"
 
 
-def _resolve_default_data_dir() -> Path:
-    """Locate the synthetic dataset directory across repo and Docker layouts."""
+def _resolve_default_data_source() -> Path:
+    """Locate the synthetic dataset directory or data.zip across repo and Docker layouts."""
     here = Path(__file__).resolve()
     candidates = [
         here.parents[3] / "docs" / "Data and FAQs" / "data",
         here.parents[2] / "docs" / "Data and FAQs" / "data",
         Path.cwd() / "docs" / "Data and FAQs" / "data",
+        here.parents[3] / "docs" / "Data and FAQs" / "data.zip",
+        here.parents[2] / "docs" / "Data and FAQs" / "data.zip",
+        Path.cwd() / "docs" / "Data and FAQs" / "data.zip",
     ]
     for candidate in candidates:
-        if candidate.is_dir():
+        if candidate.exists():
             return candidate
     return DEFAULT_DATA_DIR
 
@@ -201,32 +207,80 @@ def load_scenarios(data_dir: Path = DEFAULT_DATA_DIR) -> List[Scenario]:
     return [Scenario.model_validate(item) for item in raw]
 
 
+def _load_from_zip(zip_path: Path) -> DatasetBundle:
+    raw: Dict[str, str] = {}
+    with zipfile.ZipFile(zip_path) as zf:
+        for name in zf.namelist():
+            base = name.rsplit("/", 1)[-1]
+            if base in EXPECTED_DATASET_FILES:
+                raw[base] = zf.read(name).decode("utf-8-sig")
+    missing = [name for name in EXPECTED_DATASET_FILES if name not in raw]
+    if missing:
+        raise DatasetLoadError(
+            f"Missing synthetic dataset files in {zip_path}: {', '.join(missing)}"
+        )
+
+    def _csv(fname: str) -> List[Dict[str, str]]:
+        return list(csv.DictReader(io.StringIO(raw[fname])))
+
+    workloads = [Workload.model_validate(r) for r in _csv("workloads.csv")]
+    policies = [BackupPolicy.model_validate(r) for r in _csv("backup_policies.csv")]
+    deps = [DependencyEdge.model_validate(r) for r in _csv("dependencies.csv")]
+    targets = [RecoveryTarget.model_validate(r) for r in _csv("recovery_targets.csv")]
+    rps = [RecoveryPoint.model_validate(r) for r in _csv("recovery_points.csv")]
+    jobs: List[BackupJob] = []
+    for r in _csv("backup_history.csv"):
+        if r.get("error_code") == "":
+            r["error_code"] = None
+        jobs.append(BackupJob.model_validate(r))
+    raw_scenarios = json.loads(raw["scenarios.json"])
+    if not isinstance(raw_scenarios, list):
+        raise DatasetLoadError(f"Expected JSON array in scenarios.json inside {zip_path}")
+    scenarios = [Scenario.model_validate(item) for item in raw_scenarios]
+    return DatasetBundle(
+        workloads=workloads,
+        backup_policies=policies,
+        dependencies=deps,
+        recovery_targets=targets,
+        recovery_points=rps,
+        backup_history=jobs,
+        scenarios=scenarios,
+        source_dir=zip_path,
+    )
+
+
 def load_all_datasets(data_dir: Optional[Path] = None) -> DatasetBundle:
     """Load all 7 synthetic RecoverReady files into a validated DatasetBundle."""
     if data_dir is not None:
-        resolved_dir = Path(data_dir)
+        resolved = Path(data_dir)
     elif os.getenv("RECOVERREADY_DATA_DIR"):
-        resolved_dir = Path(os.environ["RECOVERREADY_DATA_DIR"])
+        resolved = Path(os.environ["RECOVERREADY_DATA_DIR"])
+    elif os.getenv("APP_DATA_DIR") and Path(os.environ["APP_DATA_DIR"]).exists():
+        resolved = Path(os.environ["APP_DATA_DIR"])
     else:
-        resolved_dir = _resolve_default_data_dir()
-    if not resolved_dir.is_dir():
-        raise DatasetLoadError(f"Synthetic data directory does not exist: {resolved_dir}")
+        resolved = _resolve_default_data_source()
+
+    if resolved.is_file() and resolved.suffix.lower() == ".zip":
+        return _load_from_zip(resolved)
+
+    if not resolved.is_dir():
+        raise DatasetLoadError(f"Synthetic data directory does not exist: {resolved}")
 
     missing = [
-        name for name in EXPECTED_DATASET_FILES if not (resolved_dir / name).is_file()
+        name for name in EXPECTED_DATASET_FILES if not (resolved / name).is_file()
     ]
     if missing:
         raise DatasetLoadError(
-            f"Missing synthetic dataset files in {resolved_dir}: {', '.join(missing)}"
+            f"Missing synthetic dataset files in {resolved}: {', '.join(missing)}"
         )
 
     return DatasetBundle(
-        workloads=load_workloads(resolved_dir),
-        backup_policies=load_backup_policies(resolved_dir),
-        dependencies=load_dependencies(resolved_dir),
-        recovery_targets=load_recovery_targets(resolved_dir),
-        recovery_points=load_recovery_points(resolved_dir),
-        backup_history=load_backup_history(resolved_dir),
-        scenarios=load_scenarios(resolved_dir),
-        source_dir=resolved_dir,
+        workloads=load_workloads(resolved),
+        backup_policies=load_backup_policies(resolved),
+        dependencies=load_dependencies(resolved),
+        recovery_targets=load_recovery_targets(resolved),
+        recovery_points=load_recovery_points(resolved),
+        backup_history=load_backup_history(resolved),
+        scenarios=load_scenarios(resolved),
+        source_dir=resolved,
     )

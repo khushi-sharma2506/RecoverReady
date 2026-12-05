@@ -29,7 +29,9 @@ from src.models import (
     SimulationRequest,
     SimulationResult,
     Verdict,
+    WhatIfComparison,
     WhatIfRequest,
+    WhatIfWorkloadDelta,
     Workload,
     WorkloadRecoveryPlan,
 )
@@ -151,21 +153,70 @@ class WorkloadOutcome:
     impact: Optional[str]
     actions: List[str]
     trace: List[str]
+    assumptions: Assumptions = DEFAULT_ASSUMPTIONS
 
     def to_plan(self) -> WorkloadRecoveryPlan:
         sel = self.selection.selected
         breakdown = to_breakdown(self.scheduled.components, self.p50 or 0.0, self.p90 or 0.0) if self.scheduled else None
+        rejected_source = (
+            self.selection.skipped_newer
+            if sel is not None
+            else [d for d in self.selection.decisions if not d.usable]
+        )
+        rejected_points = [
+            {
+                "recovery_point_id": d.point_id,
+                "created_time": d.point.created_time.isoformat(),
+                "trust_state": d.state.value,
+                "reason": d.why_not(),
+            }
+            for d in rejected_source[:15]
+        ]
+        target_checks = (
+            [
+                {
+                    "target_id": c.target_id,
+                    "eligible": c.eligible,
+                    "reasons": list(c.reasons),
+                    "required_gb": round(c.required_gb, 2),
+                    "available_gb": round(c.available_gb, 2),
+                }
+                for c in self.choice.checks
+            ]
+            if self.choice is not None
+            else []
+        )
+        volume_gb = (
+            round(recovery_volume_gb(self.workload, sel.point if sel else None, self.assumptions), 2)
+            if self.scheduled is not None
+            else None
+        )
         kwargs = dict(
             workload_id=self.workload.workload_id,
             workload_name=self.workload.workload_name,
             wave=self.wave,
             selected_recovery_point_id=sel.point_id if sel else None,
+            selected_recovery_point_time=sel.recoverable_time if sel else None,
             selected_target_id=self.choice.target.target_id if self.choice and self.choice.target else None,
             rpo_estimated_minutes=round(self.rpo.data_loss_minutes, 2) if self.rpo.data_loss_minutes is not None else None,
+            rpo_objective_minutes=self.workload.rpo_minutes,
+            rto_objective_minutes=self.workload.rto_minutes,
+            rpo_verdict=self.rpo_verdict,
+            rto_verdict=self.rto_verdict,
+            restore_start_minutes=round(self.scheduled.restore_start, 2) if self.scheduled else None,
+            restore_finish_minutes=round(self.scheduled.restore_finish, 2) if self.scheduled else None,
+            online_minutes=round(self.scheduled.online, 2) if self.scheduled else None,
+            effective_bandwidth_mbps=round(self.scheduled.effective_mbps, 2) if self.scheduled else None,
+            transfer_volume_gb=volume_gb,
+            required_capacity_gb=round(volume_gb * self.assumptions.capacity_headroom, 2) if volume_gb is not None else None,
             verdict=self.verdict,
+            blocker=self.blocker,
             bottleneck=self.bottleneck,
             explanation=self.explanation,
             rule_trace=self.trace,
+            rejected_points=rejected_points,
+            target_checks=target_checks,
+            corrective_actions=list(self.actions),
         )
         if breakdown is not None:
             kwargs["rto_breakdown"] = breakdown
@@ -186,6 +237,7 @@ class EngineRun:
     overall_verdict: Verdict
     assumptions: Assumptions = DEFAULT_ASSUMPTIONS
     graph: Optional[nx.DiGraph] = None  # dependencies among this run's workloads
+    target_utilization: List[Dict[str, object]] = field(default_factory=list)
 
     @property
     def simulation_id(self) -> str:
@@ -196,13 +248,17 @@ class EngineRun:
             simulation_id=self.simulation_id,
             inputs_hash=self.inputs_hash,
             scenario_id=self.scenario.scenario_id,
+            scenario_name=self.scenario.scenario_name,
             overall_verdict=self.overall_verdict,
             circular_dependencies=self.cycles,
             recovery_waves=self.waves,
             critical_path=self.critical_path,
+            critical_path_minutes=round(self.critical_path_minutes, 2),
             workload_plans=[o.to_plan() for o in self.outcomes.values()],
+            target_utilization=list(self.target_utilization),
             bottleneck_summary=self.bottleneck_summary,
             corrective_actions=self.corrective_actions,
+            assumptions=self.assumptions.as_dict(),
             simulation_only=True,
         )
 
@@ -231,6 +287,18 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
     if request.scenario_id not in dataset.scenarios:
         raise ValueError(f"Unknown scenario '{request.scenario_id}'")
     scenario = dataset.scenarios[request.scenario_id]
+    if isinstance(request, WhatIfRequest):
+        scn_updates: Dict[str, object] = {}
+        if request.unavailable_regions_override is not None:
+            scn_updates["unavailable_regions"] = list(request.unavailable_regions_override)
+        if request.unavailable_targets_override is not None:
+            scn_updates["unavailable_targets"] = list(request.unavailable_targets_override)
+        if request.require_clean_room_override is not None:
+            scn_updates["required_target_type"] = "Isolated Vault" if request.require_clean_room_override else None
+            if not request.require_clean_room_override and scenario.scenario_type in a.clean_room_scenario_types:
+                a = a.with_overrides(clean_room_scenario_types=())
+        if scn_updates:
+            scenario = scenario.model_copy(update=scn_updates)
     run_ids = list(request.workload_ids or scenario.affected_workloads)
     unknown = [w for w in run_ids if w not in dataset.workloads]
     if unknown:
@@ -292,9 +360,17 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
                 blockers[wid] = ("DEPENDENCY_BLOCKED", f"needs {', '.join(needs_down)}, which is down")
 
     # 3. targets, in priority order, sharing capacity
+    prio_overrides = request.priority_overrides if isinstance(request, WhatIfRequest) else {}
+    sched_policy = request.scheduling_policy if isinstance(request, WhatIfRequest) else "tier_weighted"
+
     def priority(wid: str) -> Tuple:
         w = workloads[wid]
-        return (wave_map.get(wid, 0), a.tier_rank.get(w.criticality, 99), w.rto_minutes, wid)
+        custom = prio_overrides.get(wid, a.tier_rank.get(w.criticality, 99))
+        if sched_policy == "rto_first":
+            return (wave_map.get(wid, 0), w.rto_minutes, custom, wid)
+        if sched_policy == "size_first":
+            return (wave_map.get(wid, 0), w.data_size_gb, custom, wid)
+        return (wave_map.get(wid, 0), custom, w.rto_minutes, wid)
 
     ledger = CapacityLedger(targets)
     choices: Dict[str, TargetChoice] = {}
@@ -408,7 +484,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
 
         outcomes[wid] = WorkloadOutcome(
             w, wave_map.get(wid, 0), sel, choice, sch, rpo, rpo.verdict, rto_verdict, verdict, p50, p90,
-            blocker, detail, exposure, flagged, bottleneck, " ".join(parts), impact, actions, trace,
+            blocker, detail, exposure, flagged, bottleneck, " ".join(parts), impact, actions, trace, a,
         )
 
     # 6. run-level views
@@ -417,10 +493,30 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
     path, path_minutes = critical_path(graph, durations)
 
     loads: List[TargetLoad] = []
+    target_utilization: List[Dict[str, object]] = []
     for tid, t in sorted(targets.items()):
         mine = [o for o in outcomes.values() if o.scheduled and o.scheduled.target_id == tid]
         busy = sum(o.scheduled.components.retrieve + o.scheduled.components.transfer + o.scheduled.components.restore for o in mine)
         loads.append(TargetLoad(tid, [o.workload.workload_id for o in mine], busy, t.concurrent_recoveries, t.bandwidth_mbps))
+        used_by_run_gb = round(t.available_tb * 1000.0 - ledger.free_gb(tid), 2)
+        total_avail_gb = round(t.available_tb * 1000.0, 2)
+        target_utilization.append({
+            "target_id": tid,
+            "target_name": t.target_name,
+            "target_type": t.target_type,
+            "region": t.region,
+            "isolated": t.isolated,
+            "immutable": t.immutable,
+            "enabled": t.enabled,
+            "bandwidth_mbps": t.bandwidth_mbps,
+            "concurrent_recoveries": t.concurrent_recoveries,
+            "assigned_workloads": [o.workload.workload_id for o in mine],
+            "busy_minutes": round(busy, 2),
+            "used_by_run_gb": used_by_run_gb,
+            "initial_free_gb": total_avail_gb,
+            "remaining_free_gb": round(ledger.free_gb(tid), 2),
+            "capacity_utilization_pct": round((used_by_run_gb / total_avail_gb) * 100.0, 1) if total_avail_gb > 0 else 0.0,
+        })
     hot = find_bottleneck(loads)
     if hot is None:
         summary = "No recovery could be scheduled: every workload is blocked."
@@ -453,6 +549,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         overall_verdict=worst(o.verdict for o in outcomes.values()),
         assumptions=a,
         graph=graph,
+        target_utilization=target_utilization,
     )
 
 
@@ -462,6 +559,105 @@ def explain_severity(v: Verdict) -> int:
 
 def run_simulation(dataset: Dataset, request: Request, assumptions: Optional[Assumptions] = None) -> SimulationResult:
     return run_engine(dataset, request, assumptions).to_result()
+
+
+def compare_results(baseline: SimulationResult, modified: SimulationResult) -> WhatIfComparison:
+    """Compute structured before-vs-after what-if deltas between two SimulationResults."""
+    base_by_id = {p.workload_id: p for p in baseline.workload_plans}
+    mod_by_id = {p.workload_id: p for p in modified.workload_plans}
+    ordered_ids = list(dict.fromkeys([*base_by_id.keys(), *mod_by_id.keys()]))
+
+    status_changes: List[str] = []
+    deltas: List[WhatIfWorkloadDelta] = []
+    base_eligible_targets: Set[str] = set()
+    mod_eligible_targets: Set[str] = set()
+
+    for wid in ordered_ids:
+        bp = base_by_id.get(wid)
+        mp = mod_by_id.get(wid)
+        if bp:
+            for c in bp.target_checks:
+                if c.get("eligible"):
+                    base_eligible_targets.add(str(c["target_id"]))
+        if mp:
+            for c in mp.target_checks:
+                if c.get("eligible"):
+                    mod_eligible_targets.add(str(c["target_id"]))
+
+        b_verdict = bp.verdict if bp else Verdict.BLOCKED
+        m_verdict = mp.verdict if mp else Verdict.BLOCKED
+        b_rpo = bp.rpo_estimated_minutes if bp else None
+        m_rpo = mp.rpo_estimated_minutes if mp else None
+        b_rto = bp.rto_breakdown.total_minutes if bp and bp.verdict != Verdict.BLOCKED else None
+        m_rto = mp.rto_breakdown.total_minutes if mp and mp.verdict != Verdict.BLOCKED else None
+
+        rpo_delta = round(m_rpo - b_rpo, 2) if (b_rpo is not None and m_rpo is not None) else None
+        rto_delta = round(m_rto - b_rto, 2) if (b_rto is not None and m_rto is not None) else None
+        b_tgt = bp.selected_target_id if bp else None
+        m_tgt = mp.selected_target_id if mp else None
+
+        changed = (
+            b_verdict != m_verdict
+            or (rpo_delta is not None and abs(rpo_delta) > 0.01)
+            or (rto_delta is not None and abs(rto_delta) > 0.01)
+            or b_tgt != m_tgt
+        )
+        if b_verdict != m_verdict:
+            status_changes.append(f"{wid}: {b_verdict.value} -> {m_verdict.value}")
+
+        deltas.append(
+            WhatIfWorkloadDelta(
+                workload_id=wid,
+                workload_name=(mp.workload_name if mp else bp.workload_name if bp else wid),
+                baseline_verdict=b_verdict,
+                modified_verdict=m_verdict,
+                baseline_rpo_minutes=b_rpo,
+                modified_rpo_minutes=m_rpo,
+                rpo_delta_minutes=rpo_delta,
+                baseline_rto_minutes=b_rto,
+                modified_rto_minutes=m_rto,
+                rto_delta_minutes=rto_delta,
+                baseline_target_id=b_tgt,
+                modified_target_id=m_tgt,
+                changed=changed,
+            )
+        )
+
+    newly_eligible = sorted(mod_eligible_targets - base_eligible_targets)
+    newly_ineligible = sorted(base_eligible_targets - mod_eligible_targets)
+    improved = sum(
+        1
+        for d in deltas
+        if explain_severity(d.modified_verdict) < explain_severity(d.baseline_verdict)
+        or (d.rto_delta_minutes is not None and d.rto_delta_minutes < -0.5)
+        or (d.rpo_delta_minutes is not None and d.rpo_delta_minutes < -0.5)
+    )
+    degraded = sum(
+        1
+        for d in deltas
+        if explain_severity(d.modified_verdict) > explain_severity(d.baseline_verdict)
+        or (d.rto_delta_minutes is not None and d.rto_delta_minutes > 0.5)
+        or (d.rpo_delta_minutes is not None and d.rpo_delta_minutes > 0.5)
+    )
+    summary = (
+        f"Overall verdict: {baseline.overall_verdict.value} -> {modified.overall_verdict.value}. "
+        f"{improved} workload(s) improved, {degraded} degraded, {len(status_changes)} status transition(s)."
+    )
+    return WhatIfComparison(
+        baseline_simulation_id=baseline.simulation_id,
+        modified_simulation_id=modified.simulation_id,
+        baseline_verdict=baseline.overall_verdict,
+        modified_verdict=modified.overall_verdict,
+        status_changes=status_changes,
+        newly_eligible_targets=newly_eligible,
+        newly_ineligible_targets=newly_ineligible,
+        bottleneck_before=baseline.bottleneck_summary,
+        bottleneck_after=modified.bottleneck_summary,
+        critical_path_before=list(baseline.critical_path),
+        critical_path_after=list(modified.critical_path),
+        workload_deltas=deltas,
+        summary=summary,
+    )
 
 
 def classify_points_for_workload(dataset: Dataset, workload_id: str, scenario_id: str,

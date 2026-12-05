@@ -104,6 +104,10 @@ def check_target(
     )
     if unavailable:
         reject("UNAVAILABLE", unavailable)
+    if target.bandwidth_mbps <= 0:
+        reject("INVALID_BANDWIDTH", f"bandwidth is {target.bandwidth_mbps} Mbps (must be > 0)")
+    if target.concurrent_recoveries <= 0:
+        reject("NO_SLOTS", f"concurrent recovery slots is {target.concurrent_recoveries} (must be > 0)")
     if scenario.required_target_type and target.target_type != scenario.required_target_type:
         reject("WRONG_TYPE", f"{target.target_type}, but the scenario requires {scenario.required_target_type}")
     if needs_clean_room(scenario, a) and not target.isolated:
