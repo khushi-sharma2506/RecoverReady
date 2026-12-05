@@ -27,6 +27,25 @@ export const sectionTitle = (key) => String(key).replace(/^\d+_/, "").replace(/_
 export const sortedSections = (rep) => Object.entries(rep?.sections || {}).sort((a, b) => sectionNo(a[0]) - sectionNo(b[0]));
 export const sectionByNo = (rep, n) => sortedSections(rep).find(([k]) => sectionNo(k) === n) || null;
 
+/**
+ * Corrective actions as a list of strings. Section 13 is a plain list from older servers and
+ * { corrective_actions, comparison } from newer ones, so accept both and fall back to the result.
+ */
+export function reportActions(rep, result = rep?.result) {
+  const s13 = sectionByNo(rep, 13)?.[1];
+  const fromReport = Array.isArray(s13) ? s13 : s13?.corrective_actions;
+  const list = Array.isArray(fromReport) && fromReport.length ? fromReport : result?.corrective_actions;
+  if (!Array.isArray(list)) return [];
+  return list.map((a) => (typeof a === "string" ? a : a?.action || a?.summary || JSON.stringify(a)));
+}
+
+/** Critical path workload IDs; newer management summaries carry only the minutes. */
+export function criticalPath(rep) {
+  const ms = rep?.management_summary || {};
+  const path = ms.critical_path || rep?.result?.critical_path || sectionByNo(rep, 1)?.[1]?.critical_path;
+  return Array.isArray(path) ? path : [];
+}
+
 export function brief(v) {
   if (v == null) return "—";
   if (Array.isArray(v)) return v.length && typeof v[0] !== "object" ? v.join(", ") : `${v.length} item(s)`;
@@ -53,7 +72,7 @@ export function renderSection(value) {
     return h("dl.kv", null, Object.entries(value).flatMap(([k, v]) => [
       h("dt", { text: label(k) }),
       h("dd", null, k.endsWith("verdict") ? verdictBadge(v) : /minutes$/.test(k) && typeof v === "number" ? fmtMinutes(v)
-        : Array.isArray(v) && v.length && typeof v[0] === "object" ? renderSection(v) : brief(v)),
+        : Array.isArray(v) && v.length ? renderSection(v) : brief(v)),
     ]));
   }
   return h("p", { text: String(value ?? "—") });
@@ -131,12 +150,12 @@ export function workloadCsv(result) {
 
 export function summaryText(rep) {
   const ms = rep.management_summary || {};
-  const recs = sectionByNo(rep, 13)?.[1] || rep.result?.corrective_actions || [];
+  const recs = reportActions(rep);
   const mix = Object.entries(ms.verdict_breakdown || {}).map(([v, n]) => `${v} ${n}`).join(", ");
   return [
     `RecoverReady readiness report: ${ms.scenario_name} (${rep.simulation_id})`,
     `Overall verdict: ${ms.overall_verdict}. ${ms.affected_workloads_count} workloads affected (${mix}).`,
-    `Critical path: ${(ms.critical_path || []).join(" -> ") || "none"}, ${fmtMinutes(ms.critical_path_minutes)}.`,
+    `Critical path: ${criticalPath(rep).join(" -> ") || "none"}, ${fmtMinutes(ms.critical_path_minutes)}.`,
     `Bottleneck: ${ms.bottleneck_summary || "none"}`,
     recs.length ? "Top actions:" : null,
     ...recs.slice(0, 5).map((r, i) => `${i + 1}. ${r}`),

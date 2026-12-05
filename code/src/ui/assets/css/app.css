@@ -368,7 +368,8 @@ table.data tbody tr.selected { background: var(--brand-gold-100); }
 
 /* ---------- charts ---------- */
 .chart { position: relative; width: 100%; }
-.chart svg { width: 100%; height: auto; overflow: visible; }
+/* Only the chart drawing itself (role="img") stretches; icons inside a chart's legend keep their own size. */
+.chart svg[role="img"] { width: 100%; height: auto; overflow: visible; }
 .chart text { font-family: var(--font); fill: var(--ink-2); font-size: 12px; }
 .chart .label-strong { fill: var(--ink); font-weight: 650; }
 .chart .grid line { stroke: var(--hairline); stroke-width: 1; }
@@ -501,7 +502,7 @@ table.data tbody tr.selected { background: var(--brand-gold-100); }
 .graph-edge.cp { stroke: var(--brand-red); stroke-width: 2.2; stroke-dasharray: 6 5; animation: flow 1.2s linear infinite; }
 .graph-edge.cycle { stroke: var(--critical); stroke-width: 2.2; }
 .graph-scroll { overflow: auto; max-height: 680px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--surface-2); padding: 8px; }
-.graph-scroll svg { width: auto; max-width: none; }
+.graph-scroll svg[role="img"] { width: auto; max-width: none; }
 .graph-node, .graph-edge { transition: opacity var(--dur-1) ease; }
 
 /* ---------- misc page parts ---------- */

@@ -6,7 +6,7 @@ import {
 } from "../dom.js";
 import { objectiveChart, timelineChart, componentBar, verdictDistribution, utilisationList, metricValues } from "../charts.js";
 import { openPlanDrawer, renderResults, VERDICT_RANK } from "./results.js";
-import { sectionByNo, sectionTitle, downloadOptions, reportTabs } from "./report-kit.js";
+import { sectionByNo, sectionTitle, downloadOptions, reportTabs, reportActions } from "./report-kit.js";
 
 export const STEPS = [
   { key: "incident", label: "Incident", sections: [2, 3] },
@@ -384,7 +384,7 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
 
   /* ---- 8. bottleneck and fixes ---- */
   function fixes() {
-    const recs = sectionByNo(rep, 13)?.[1] || result.corrective_actions || [];
+    const recs = reportActions(rep, result);
     const used = (result.target_utilization || []).filter((t) => t.assigned_workloads?.length);
     const list = h("ol.recs", null, recs.map((r, i) => {
       const m = /^(WL\d+):\s*(.*)$/.exec(r);

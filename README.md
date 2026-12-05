@@ -44,7 +44,7 @@ The FastAPI backend (`code/src/main.py`, `code/src/api/routes.py`) serves both t
 - `code/src/sandbox/` — Isolated synthetic restore sandbox and SHA-256 / DB integrity validation
 - `code/src/reporting/` — Single-workload and 15-section multi-workload report generators (JSON, HTML, Markdown)
 - `code/src/persistence.py` — SQLite persistence for simulations, reports, restores, and audit events
-- `code/src/ui/` — Static dashboard: `index.html`, `assets/css/app.css`, `assets/js/` (router, API client, SVG charts, one module per page)
+- `code/src/ui/` — Static dashboard: `index.html`, `assets/css/app.css`, `assets/fonts/` (self-hosted Source Serif, Sans and Code, SIL OFL 1.1), `assets/js/` (router, API client, SVG charts, one module per page; the simulator plays each run back as a ten-step walkthrough ending on the report, downloadable as PDF, HTML, Markdown, JSON or CSV)
 - `code/test/` — Offline unit, property, and E2E API test suites
 - `docs/Data and FAQs/` — Organiser-provided synthetic datasets (`data.zip` / `data/`) and FAQ
 
