@@ -91,6 +91,7 @@ from .business import service_levels, workload_business
 from .network import Network, NetworkConditions, Route
 from .third_party import ExternalConditions, assess_external
 from .validators import platform_validation
+from .reliability import score_simulation, score_workload
 from .replication import ReplicationConditions, Replicas
 from .reliability import score_simulation, score_workload
 from .replication import lag_minutes as replication_lag

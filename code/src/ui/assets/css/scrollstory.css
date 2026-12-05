@@ -1,0 +1,107 @@
+/* Scroll scenes (scrollstory.js). Everything below applies only after the helper adds its classes,
+   so without JS the scenes simply stack. Motion = transform/opacity only. */
+.ss-track {
+  --ss-h: calc(100vh - var(--ss-top, var(--appbar-h, 0px)));
+  --ss-h: calc(100dvh - var(--ss-top, var(--appbar-h, 0px)));
+  position: relative;
+  height: calc(var(--ss-n, 1) * var(--ss-h));
+}
+.ss-stage {
+  position: sticky; top: var(--ss-top, var(--appbar-h, 0px));
+  height: var(--ss-h); overflow: hidden;
+  display: flex; flex-direction: column;
+  --ss-pad-r: 0px; --ss-pad-b: 0px;
+}
+.ss-stage.ss-has-rail { --ss-pad-r: 34px; }
+.ss-stage.ss-has-cue { --ss-pad-b: 46px; }
+.ss-pinned { flex: 0 0 auto; position: relative; z-index: 3; }
+.ss-scenes { position: relative; flex: 1 1 auto; min-height: 0; padding-right: var(--ss-pad-r); }
+
+.ss-scene {
+  position: absolute; inset: 0 var(--ss-pad-r) 0 0; box-sizing: border-box;
+  overflow-y: auto; overflow-x: hidden; overscroll-behavior: auto;
+  scrollbar-width: thin; scrollbar-color: rgba(179, 18, 27, 0.35) transparent;
+  opacity: 0; visibility: hidden; transform: translateY(28px); pointer-events: none;
+  transition: opacity .55s cubic-bezier(.2, .7, .2, 1), transform .55s cubic-bezier(.2, .7, .2, 1), visibility 0s linear .55s;
+  will-change: opacity, transform;
+}
+.ss-scene.is-before { transform: translateY(-28px); }
+.ss-scene.is-after { transform: translateY(28px); }
+.ss-scene.is-active {
+  opacity: 1; visibility: visible; transform: none; pointer-events: auto;
+  transition-delay: .08s, .08s, 0s;
+}
+/* Reserve room for the cue on the first scene only (the cue lives bottom-centre of the stage). */
+.ss-stage.ss-has-cue:not([data-scene="0"]) .ss-scene { padding-bottom: 0; }
+.ss-stage.ss-has-cue[data-scene="0"] .ss-scene { padding-bottom: var(--ss-pad-b); }
+/* Taller-than-stage scenes scroll inside: subtle bottom fade while more content remains. */
+.ss-scene.ss-more { -webkit-mask-image: linear-gradient(#000 calc(100% - 36px), transparent); mask-image: linear-gradient(#000 calc(100% - 36px), transparent); }
+
+/* Cue: thin line with the word "scroll", first scene only. */
+.ss-cue {
+  position: absolute; left: 50%; bottom: 6px; z-index: 4; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none;
+  color: #b3121b; font-size: 11px; letter-spacing: .24em; text-transform: uppercase; font-weight: 600;
+  transition: opacity .5s ease;
+}
+.ss-cue.is-gone { opacity: 0; }
+.ss-stage:not([data-scene="0"]) .ss-cue { opacity: 0; }
+.ss-cue-line { position: relative; width: 1px; height: 28px; background: rgba(179, 18, 27, .22); overflow: hidden; }
+.ss-cue-line::after {
+  content: ""; position: absolute; left: 0; top: 0; width: 1px; height: 14px;
+  background: linear-gradient(#b3121b, #d4a017); animation: ss-cue-run 1.8s ease-in-out infinite;
+}
+@keyframes ss-cue-run { 0% { transform: translateY(-14px); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(28px); opacity: 0; } }
+
+/* Rail: vertical progress with one tick per scene, right edge inside the stage. */
+.ss-rail {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 5;
+  display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 4px 0;
+}
+.ss-rail::before { content: ""; position: absolute; top: 8px; bottom: 8px; left: 50%; width: 1px; margin-left: -.5px; background: rgba(0, 0, 0, .14); }
+.ss-rail-fill {
+  position: absolute; top: 8px; bottom: 8px; left: 50%; width: 2px; margin-left: -1px; border-radius: 2px;
+  background: linear-gradient(#b3121b, #d4a017); transform-origin: top; transform: scaleY(var(--ss-progress, 0));
+  transition: transform .45s cubic-bezier(.2, .7, .2, 1);
+}
+.ss-tick {
+  position: relative; z-index: 1; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; cursor: pointer;
+  display: grid; place-items: center; font: inherit;
+}
+.ss-tick::before {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; border: 1.5px solid rgba(0, 0, 0, .3);
+  transition: transform .3s ease, background-color .3s ease, border-color .3s ease;
+}
+.ss-tick.is-done::before { border-color: #b3121b; }
+.ss-tick.is-active::before { background: #b3121b; border-color: #b3121b; transform: scale(1.35); }
+.ss-tick:focus-visible { outline: 2px solid #b3121b; outline-offset: 2px; border-radius: 50%; }
+.ss-tick-label {
+  position: absolute; right: 26px; top: 50%; white-space: nowrap; transform: translate(6px, -50%);
+  padding: 4px 10px; border-radius: 8px; background: #1d1d1f; color: #fff; font-size: 12px; font-weight: 500; line-height: 1.2;
+  opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease;
+}
+.ss-tick:hover .ss-tick-label, .ss-tick:focus-visible .ss-tick-label { opacity: 1; transform: translate(0, -50%); }
+
+/* Mobile: the rail becomes a compact bottom progress bar; no overlap with content. */
+@media (max-width: 760px) {
+  .ss-stage.ss-has-rail { --ss-pad-r: 0px; }
+  .ss-stage.ss-has-rail .ss-scenes { padding-bottom: 22px; }
+  .ss-stage.ss-has-rail.ss-has-cue { --ss-pad-b: 46px; }
+  .ss-stage.ss-has-cue[data-scene="0"] .ss-scene { padding-bottom: calc(var(--ss-pad-b) - 18px); }
+  .ss-rail {
+    top: auto; bottom: 0; left: 0; right: 0; transform: none; height: 22px;
+    flex-direction: row; justify-content: center; gap: 0; padding: 0 12px;
+    background: rgba(255, 255, 255, .92);
+  }
+  .ss-rail::before { top: auto; bottom: 0; left: 0; right: 0; width: auto; height: 3px; margin: 0; }
+  .ss-rail-fill { top: auto; bottom: 0; left: 0; right: 0; width: auto; height: 3px; margin: 0; transform-origin: left; transform: scaleX(var(--ss-progress, 0)); }
+  .ss-tick { flex: 1 1 0; max-width: 56px; height: 22px; }
+  .ss-tick::before { width: 6px; height: 6px; }
+  .ss-tick-label { display: none; }
+  .ss-cue { bottom: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ss-scene, .ss-scene.is-active, .ss-rail-fill, .ss-tick::before, .ss-cue { transition: none !important; }
+  .ss-cue-line::after { animation: none !important; opacity: 1; transform: none; }
+}

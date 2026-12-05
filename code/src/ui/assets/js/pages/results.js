@@ -175,19 +175,23 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
     .sort((a, b) => b.v.estimate / b.v.objective - a.v.estimate / a.v.objective)[0];
   const wRto = worst("rto"), wRpo = worst("rpo");
 
-  const banner = h("div.verdict-banner", { dataset: { tone } },
-    h("div", null, verdictBadge(result.overall_verdict, { lg: true })),
-    h("div", null,
-      h("h2", { text: missed ? `${missed} of ${plans.length} workloads miss an objective in “${result.scenario_name}”` : `All ${plans.length} workloads meet RPO and RTO in “${result.scenario_name}”` }),
-      h("p", { text: result.bottleneck_summary || "No shared bottleneck." })),
-    h("div.ids", null, h("div", { class: "mono", text: result.simulation_id }), h("div", { text: `inputs ${String(result.inputs_hash || "").slice(0, 12)}` }),
-      navigate ? h("div.row", { style: { "margin-top": "8px", "justify-content": "flex-end" } },
-        h("button.btn.sm", { type: "button", on: { click: () => navigate("what-if", { scenario: result.scenario_id, baseline: result.simulation_id }) } }, "Try a what-if"),
-        h("button.btn.sm.gold", { type: "button", on: { click: () => navigate("reports", { sim: result.simulation_id }) } }, "Open report")) : null));
+  const headline = !plans.length ? "No workloads were modelled"
+    : !missed ? `All ${plans.length} workloads meet RPO and RTO`
+    : met === 0 ? `None of the ${plans.length} workloads meet their objectives`
+    : `${missed} of ${plans.length} workloads miss an objective`;
+  const banner = h("div.verdict-banner.rr-hero", { dataset: { tone } },
+    h("div.rr-hero-top", null, verdictBadge(result.overall_verdict, { lg: true }), h("span.rr-scn", { text: result.scenario_name })),
+    h("h2", { text: headline }),
+    h("p", { text: compact || !missed ? (result.bottleneck_summary || "No shared bottleneck.") : "The overall verdict is the worst workload verdict. The shared bottleneck and the fixes are further down." }),
+    h("div.rr-hero-foot", null,
+      navigate ? h("div.row.rr-actions", null,
+        h("button.btn.sm.gold", { type: "button", on: { click: () => navigate("reports", { sim: result.simulation_id }) } }, "Open report"),
+        h("button.btn.sm", { type: "button", on: { click: () => navigate("what-if", { scenario: result.scenario_id, baseline: result.simulation_id }) } }, "Try a what-if")) : null,
+      h("div.ids", null, h("span.mono", { text: result.simulation_id }), h("span", { text: `inputs ${String(result.inputs_hash || "").slice(0, 12)}` }))));
 
   const tiles = h("div.grid.grid-4", null,
     h("div.card.tile.accent", null, h("div.label", { text: "Meeting both objectives" }),
-      h("div.value.tnum", null, String(met), h("small", { text: `of ${plans.length}` })),
+      h("div.value.tnum", null, h("span", { dataset: { countTo: String(met) }, text: String(met) }), h("small", { text: `of ${plans.length}` })),
       h("div.foot", { text: blocked.length ? `${blocked.length} blocked outright` : "No workload is blocked" })),
     h("div.card.tile", null, h("div.label", { text: "Critical path to full recovery" }),
       h("div.value.tnum", { text: fmtMinutes(result.critical_path_minutes) }),
@@ -211,10 +215,8 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
     verdictDistribution(plans),
     cycles.length ? callout(cycles.map((c) => c.join(" → ")).join("; "), "danger", "Circular dependency:") : null));
 
-  /* objective vs estimate, with metric switch + sort + chart/table */
-  let metric = "rto";
-  let sortBy = "overrun";
-  const sortPlans = () => {
+  /* objective vs estimate: chart/table, sort, and (unless locked to one metric) an RTO/RPO switch */
+  const sortPlans = (sortBy, metric) => {
     const list = [...plans];
     if (sortBy === "overrun") {
       list.sort((a, b) => {
@@ -227,23 +229,28 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
     else list.sort((a, b) => a.workload_id.localeCompare(b.workload_id));
     return list;
   };
-  const objTable = () => dataTable([
-    { label: "Workload", value: (p) => h("div.cell-name", null, h("strong", { text: p.workload_id }), h("span", { text: p.workload_name })) },
-    { label: "Objective", num: true, value: (p) => fmtMinutes(metricValues(p, metric).objective) },
-    { label: "Modelled", num: true, value: (p) => { const v = metricValues(p, metric); return v.estimate == null ? "Blocked" : fmtMinutes(v.estimate); } },
-    ...(metric === "rto" ? [{ label: "P50 / P90", num: true, value: (p) => (p.verdict === "Blocked" ? "—" : `${fmtMinutes(p.rto_breakdown.p50_minutes)} / ${fmtMinutes(p.rto_breakdown.p90_minutes)}`) }] : []),
-    { label: "Deviation", num: true, value: (p) => { const v = metricValues(p, metric); return devCell(v.estimate, v.objective); } },
-    { label: "Verdict", value: (p) => verdictBadge(metricValues(p, metric).verdict) },
-  ], sortPlans(), { onRowClick: onSelect, caption: `${metric.toUpperCase()} objective versus modelled` });
-  const objView = chartTableToggle(() => objectiveChart(sortPlans(), metric, { onSelect }), objTable);
-  const metricSwitch = h("div.segmented", { role: "group", "aria-label": "Metric" },
-    ["rto", "rpo"].map((m) => h("button", { type: "button", "aria-pressed": String(m === metric), text: m.toUpperCase(),
-      on: { click: (e) => { metric = m; for (const b of e.target.parentNode.children) b.setAttribute("aria-pressed", String(b === e.target)); objView.redraw(); } } })));
-  const sortSelect = h("select.select", { "aria-label": "Sort", style: { width: "auto", height: "32px" },
-    on: { change: (e) => { sortBy = e.target.value; objView.redraw(); } } },
-    h("option", { value: "overrun", text: "Largest deviation first" }), h("option", { value: "wave", text: "By recovery wave" }), h("option", { value: "id", text: "By workload" }));
-  const objectives = card("Objectives versus modelled results", "Black tick = objective. Dot = modelled result. The line between them is the deviation.",
-    objView.body, [metricSwitch, sortSelect, objView.toggle]);
+  const buildObjectives = (initial, locked, title, sub) => {
+    let metric = initial;
+    let sortBy = "overrun";
+    const objTable = () => dataTable([
+      { label: "Workload", value: (p) => h("div.cell-name", null, h("strong", { text: p.workload_id }), h("span", { text: p.workload_name })) },
+      { label: "Objective", num: true, value: (p) => fmtMinutes(metricValues(p, metric).objective) },
+      { label: "Modelled", num: true, value: (p) => { const v = metricValues(p, metric); return v.estimate == null ? "Blocked" : fmtMinutes(v.estimate); } },
+      ...(metric === "rto" ? [{ label: "P50 / P90", num: true, value: (p) => (p.verdict === "Blocked" ? "—" : `${fmtMinutes(p.rto_breakdown.p50_minutes)} / ${fmtMinutes(p.rto_breakdown.p90_minutes)}`) }] : []),
+      { label: "Deviation", num: true, value: (p) => { const v = metricValues(p, metric); return devCell(v.estimate, v.objective); } },
+      { label: "Verdict", value: (p) => verdictBadge(metricValues(p, metric).verdict) },
+    ], sortPlans(sortBy, metric), { onRowClick: onSelect, caption: `${metric.toUpperCase()} objective versus modelled` });
+    const objView = chartTableToggle(() => objectiveChart(sortPlans(sortBy, metric), metric, { onSelect }), objTable);
+    const metricSwitch = locked ? null : h("div.segmented", { role: "group", "aria-label": "Metric" },
+      ["rto", "rpo"].map((m) => h("button", { type: "button", "aria-pressed": String(m === metric), text: m.toUpperCase(),
+        on: { click: (e) => { metric = m; for (const b of e.target.parentNode.children) b.setAttribute("aria-pressed", String(b === e.target)); objView.redraw(); } } })));
+    const sortSelect = h("select.select", { "aria-label": locked ? `Sort ${metric.toUpperCase()}` : "Sort", style: { width: "auto", height: "32px" },
+      on: { change: (e) => { sortBy = e.target.value; objView.redraw(); } } },
+      h("option", { value: "overrun", text: "Largest deviation first" }), h("option", { value: "wave", text: "By recovery wave" }), h("option", { value: "id", text: "By workload" }));
+    return card(title, sub, objView.body, [metricSwitch, sortSelect, objView.toggle]);
+  };
+  const objSub = "Black tick = objective. Dot = modelled result. The line between them is the deviation.";
+  const objectives = buildObjectives("rto", false, "Objectives versus modelled results", objSub);
 
   /* timeline */
   const tlTable = () => dataTable([
@@ -304,16 +311,20 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
     card("Target load", "Capacity used by this run and time each target is busy.", util.length ? utilisationList(util) : h("p.muted", { text: "No target was used: every workload is blocked." })));
 
   const actions = result.corrective_actions || [];
+  const actionItem = (a) => {
+    const m = /^(WL\d+):\s*([\s\S]*)$/.exec(a);
+    return m ? h("li", null, h("strong.mono", { text: `${m[1]} ` }), m[2]) : h("li", { text: a });
+  };
   const fixes = card("Bottleneck and corrective actions", null, h("div.stack", null,
     callout(result.bottleneck_summary || "No shared bottleneck.", "info", "Bottleneck:"),
-    actions.length ? h("ol.list-actions", null, actions.map((a) => h("li", { text: a }))) : h("p.muted", { text: "No corrective action needed." })));
+    actions.length ? h("ol.list-actions", null, actions.map(actionItem)) : h("p.muted", { text: "No corrective action needed." })));
 
   const assumptions = h("details.card", null,
     h("summary", { style: { cursor: "pointer", "font-weight": "700" }, text: "Assumptions used (A0–A23)" }),
     h("p.small.muted", { style: { margin: "8px 0 12px" }, text: "Every modelled number traces back to these documented defaults or to measured backup history." }),
     h("dl.kv", null, Object.entries(result.assumptions || {}).flatMap(([k, v]) => [h("dt", { class: "mono", text: k }), h("dd", { class: "mono", text: typeof v === "object" ? JSON.stringify(v) : String(v) })])));
 
-  return h("div.stack", null,
+  const root = h("div.stack.rr-results", null,
     banner, reliabilityCard, tiles,
     compact ? null : mix,
     objectives,
@@ -323,6 +334,24 @@ export function renderResults(result, { ref, navigate, compact = false } = {}) {
     compact ? null : fixes,
     compact ? null : extendedCard(result),
     compact ? null : assumptions);
+  countUp(root);
+  return root;
+}
+
+/** Tween the headline count once; the final value is already in the DOM, so nothing is lost if this is skipped. */
+function countUp(root) {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  for (const el of root.querySelectorAll("[data-count-to]")) {
+    const to = Number(el.dataset.countTo);
+    if (!Number.isFinite(to) || to < 1) continue;
+    const t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / 700);
+      el.textContent = String(Math.round(to * (1 - (1 - k) ** 3)));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
 }
 
 function toneIconBadge(verdict) {

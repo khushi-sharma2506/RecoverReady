@@ -1,0 +1,12 @@
+# Conservative lint: real-bug rules only (syntax errors, undefined names, bad
+# format strings, redefinitions, unused imports/variables in application code).
+# Style/formatting rules are intentionally NOT enabled; no source is reformatted.
+target-version = "py312"
+extend-exclude = ["docs", "_ui-work-backup-0212", ".local-tmp"]
+
+[lint]
+select = ["E9", "F"]
+
+[lint.per-file-ignores]
+# Pre-existing unused imports/variables in upstream tests (4 findings, see CI notes).
+"code/test/**" = ["F401", "F841"]

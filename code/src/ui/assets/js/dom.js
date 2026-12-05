@@ -76,20 +76,34 @@ export function debounce(fn, ms) {
 /* ---------- motion ---------- */
 export const reducedMotion = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
-/** Count a number up from zero into an element (ease-out). Shows the final value at once under reduced motion. */
+/**
+ * Count a number up from zero into an element (ease-out). The count starts when the element scrolls into view,
+ * so numbers further down the page are not spent before anyone sees them. The final value is always written:
+ * at once under reduced motion, when the element never becomes visible, or if the observer is unavailable.
+ */
 export function countUp(el, to, fmt = (n) => fmtInt(n), ms = 1000, delay = 0) {
   if (to === null || to === undefined || !Number.isFinite(to) || reducedMotion()) { el.textContent = fmt(to); return el; }
-  el.textContent = fmt(0);
-  const start = () => {
+  el.textContent = fmt(to); // the real value is in place from the start; the animation only dresses it up
+  let started = false;
+  const run = () => {
+    if (started) return;
+    started = true;
+    el.textContent = fmt(0);
     const t0 = performance.now();
     const tick = (t) => {
       const k = Math.min(1, (t - t0) / ms);
       el.textContent = fmt(k >= 1 ? to : to * (1 - Math.pow(1 - k, 3)));
-      if (k < 1) requestAnimationFrame(tick);
+      if (k < 1 && el.isConnected) requestAnimationFrame(tick);
+      else el.textContent = fmt(to);
     };
     requestAnimationFrame(tick);
   };
-  if (delay) setTimeout(start, delay); else start();
+  const begin = () => { if (delay) setTimeout(run, delay); else run(); };
+  if (!("IntersectionObserver" in window)) return el;
+  const io = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting)) { io.disconnect(); begin(); }
+  }, { threshold: 0.2 });
+  io.observe(el);
   return el;
 }
 
@@ -248,7 +262,7 @@ export function positionTooltip(evt) {
   let left = x + 14, top = y + 14;
   if (left + w > window.innerWidth - 8) left = x - w - 14;
   if (top + hgt > window.innerHeight - 8) top = y - hgt - 14;
-  el.style.left = `${Math.max(8, left)}px`;
+  el.style.left = `${Math.min(Math.max(8, left), Math.max(8, window.innerWidth - w - 8))}px`;
   el.style.top = `${Math.max(8, top)}px`;
 }
 

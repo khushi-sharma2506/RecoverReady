@@ -89,6 +89,7 @@ export function sectionReader(rep, startNo) {
   const draw = (focus = false) => {
     mount(toc, sections.map(([k], i) => h("li", null, h("button", { type: "button", "aria-current": String(i === idx), on: { click: () => { idx = i; draw(true); } } },
       h("span.n", { text: String(sectionNo(k)).padStart(2, "0") }), h("span", { text: sectionTitle(k) })))));
+    idx = Math.min(Math.max(idx, 0), sections.length - 1); // clamp: a stale click must not index past the ends
     const [key, value] = sections[idx];
     const n = sectionNo(key);
     const panel = h("div.tab-panel.stack", { style: { gap: "14px" } },
@@ -209,7 +210,7 @@ export function downloadOptions(rep) {
   const id = rep.simulation_id;
   const base = `recoverready-${id}`;
   const options = [
-    { fmt: "PDF", title: "Print or PDF", desc: "Formatted report for sign-off. In the print dialog, choose Save as PDF.", icon: PRINT_ICON,
+    { primary: true, fmt: "PDF", title: "Print or PDF", desc: "Formatted report for sign-off. In the print dialog, choose Save as PDF.", icon: PRINT_ICON,
       run: () => printReport(rep) },
     { fmt: "HTML", title: "Web page", desc: "Standalone report with no scripts, served by the API.", href: api.reportUrl(id, "html") },
     { fmt: "MD", title: "Markdown", desc: "For tickets, wikis and pull requests.", href: api.reportUrl(id, "markdown") },
@@ -229,8 +230,8 @@ export function downloadOptions(rep) {
       h("span.d", { text: o.desc }),
     ];
     return o.href
-      ? h("a.dl-card", { href: o.href, download: "", rel: "noopener" }, inner)
-      : h("button.dl-card", { type: "button", on: { click: o.run } }, inner);
+      ? h(`a.dl-card${o.primary ? ".primary" : ""}`, { href: o.href, download: "", rel: "noopener" }, inner)
+      : h(`button.dl-card${o.primary ? ".primary" : ""}`, { type: "button", on: { click: o.run } }, inner);
   });
   stagger(cards);
   return h("div.downloads", null, cards);

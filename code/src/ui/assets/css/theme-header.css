@@ -1,0 +1,47 @@
+/* Wells Fargo-style header: red masthead, gold rule, white tab row (loaded after app.css and page-*.css) */
+.appbar { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.appbar::before { display: none; }
+.masthead {
+  background: linear-gradient(180deg, #e0242e 0%, #d71e28 55%, #c71a24 100%);
+  border-bottom: 3px solid var(--brand-gold);
+  color: #fff;
+}
+.brand { color: #fff; }
+.brand-text strong { color: #fff; }
+.brand-text span {
+  color: rgba(255, 255, 255, 0.88); border-left-color: rgba(255, 255, 255, 0.38);
+  white-space: normal; max-width: 128px; font-size: 12px; line-height: 1.2; font-weight: 600;
+}
+.brand-mark rect { fill: #fff; }
+.brand-mark path { stroke: var(--brand-red); }
+.pill-live, .pill-audit { background: rgba(0, 0, 0, 0.2); color: #fff; }
+.pill-live[data-state="ok"], .pill-audit[data-state="ok"] { background: rgba(0, 0, 0, 0.22); color: #fff; }
+@media (max-width: 760px) {
+  .masthead { background: linear-gradient(180deg, #e0242e, #c71a24); border-top: 0; border-bottom: 3px solid var(--brand-gold); }
+  .masthead::before { display: none; }
+  .brand { padding-top: 12px; }
+}
+/* persona switch: segmented two-option control on the red masthead */
+.persona-switch { align-items: center; gap: 10px; }
+.persona-switch-label { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(255, 255, 255, 0.85); white-space: nowrap; }
+.seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: rgba(0, 0, 0, 0.24); }
+.seg-btn {
+  display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px;
+  min-width: 108px; height: 38px; padding: 0 14px; border: 0; border-radius: 9px; cursor: pointer;
+  background: transparent; color: rgba(255, 255, 255, 0.92); font: inherit; text-align: left; line-height: 1.1;
+  transition: background var(--dur-1) ease, color var(--dur-1) ease;
+}
+.seg-btn:hover { background: rgba(255, 255, 255, 0.14); }
+.seg-btn .seg-name { font-size: 13.5px; font-weight: 700; }
+.seg-btn .seg-actor { font-size: 11px; font-weight: 500; opacity: 0.85; font-family: var(--font-mono, ui-monospace, monospace); }
+.seg-btn.on { background: #fff; color: var(--brand-red-700); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
+.seg-btn.on:hover { background: #fff; }
+.seg-btn:focus-visible { outline: 3px solid var(--brand-gold); outline-offset: 1px; }
+@media (max-width: 1500px) and (min-width: 1301px) { .brand-text span { display: block; } }
+@media (max-width: 1100px) { .persona-switch-label { display: none; } .seg-btn { min-width: 96px; padding: 0 10px; } }
+@media (max-width: 900px) {
+  .persona-switch { order: 4; flex: 1 1 100%; }
+  .persona-switch-label { display: block; color: var(--ink-3); }
+  .seg { flex: 1 1 auto; background: rgba(0, 0, 0, 0.24); }
+  .seg-btn { flex: 1 1 0; min-width: 0; height: 42px; }
+}

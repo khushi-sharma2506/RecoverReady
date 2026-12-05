@@ -1,0 +1,53 @@
+/* points page styles (loaded after app.css) */
+[data-page="points"] .pts-scenario { display: grid; grid-template-columns: minmax(260px, 420px) minmax(0, 1fr); gap: 8px 28px; align-items: end; padding: 18px 22px; border-radius: 18px; }
+[data-page="points"] .pts-scenario p { margin: 0; padding-bottom: 10px; }
+[data-page="points"] .pts-scenario .select { max-width: 100%; }
+
+[data-page="points"] .pts-list { padding: 12px; border-radius: 18px; position: sticky; top: calc(var(--appbar-h) + 16px); }
+[data-page="points"] .pts-list .input { width: 100%; margin-bottom: 8px; }
+[data-page="points"] .pick-list { max-height: min(640px, calc(100dvh - var(--appbar-h, 0px) - 130px)); }
+[data-page="points"] .pick-list button { border-radius: 12px; border-left-width: 0; transition: background 200ms ease, transform 200ms cubic-bezier(.2,.7,.2,1); }
+[data-page="points"] .pick-list button:hover { transform: translateX(2px); }
+[data-page="points"] .pick-list button[aria-pressed="true"] { box-shadow: inset 3px 0 0 var(--brand-red); }
+[data-page="points"] .wl-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: var(--ink-2); flex: none; }
+[data-page="points"] .wl-state svg { flex: none; }
+
+[data-page="points"] .tile { border-radius: 18px; border-top-width: 0; box-shadow: var(--shadow-1, 0 1px 2px rgba(60,20,20,.06), 0 8px 24px rgba(60,20,20,.06)); transition: transform 280ms cubic-bezier(.2,.7,.2,1), box-shadow 280ms ease; }
+[data-page="points"] .tile:hover { transform: translateY(-3px); box-shadow: 0 2px 4px rgba(60,20,20,.06), 0 16px 36px rgba(60,20,20,.12); }
+[data-page="points"] .tile .value { font-size: clamp(30px, 3.4vw, 44px); overflow-wrap: anywhere; }
+[data-page="points"] .tile .foot { line-height: 1.4; }
+
+[data-page="points"] .segbar { height: 34px; border-radius: 10px; overflow: hidden; }
+[data-page="points"] .tabs { overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+[data-page="points"] .segmented { border-radius: 999px; }
+[data-page="points"] .segmented button { border-radius: 999px; }
+[data-page="points"] .card:has(.chart) , [data-page="points"] .tab-panel .card { overflow-x: auto; }
+[data-page="points"] .tab-panel .card .table-wrap, [data-page="points"] .tab-panel .card .tbl-wrap { max-width: 100%; overflow-x: auto; }
+[data-page="points"] .is-refreshing { opacity: .5; }
+
+@media (max-width: 900px) {
+  [data-page="points"] .pts-scenario { grid-template-columns: minmax(0, 1fr); }
+  [data-page="points"] .pts-scenario p { padding-bottom: 0; }
+  [data-page="points"] .pts-list { position: static; }
+  [data-page="points"] .pick-list { max-height: 240px; }
+}
+@media (max-width: 480px) {
+  [data-page="points"] .pager { flex-wrap: wrap; justify-content: space-between; }
+  [data-page="points"] .tile { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-page="points"] .tile, [data-page="points"] .pick-list button { transition: none; transform: none !important; }
+}
+
+/* Legend badges inside charts: icons must stay icon-sized (app.css .chart svg sets width:100%) */
+[data-page="points"] .chart .badge svg, [data-page="points"] .chart .badge .ic { width: 14px; height: 14px; flex: none; }
+
+/* KPI row: never a 2+1 split inside the narrower detail pane */
+[data-page="points"] .grid.grid-3 { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+
+/* Sections stack in the detail column; the workload picker stays beside them on wide screens */
+[data-page="points"] .pts-sections { gap: 24px; }
+[data-page="points"] .pts-sec[hidden] { display: none; }
+@media (max-width: 900px) {
+  [data-page="points"] .pts-list { position: static; }
+}

@@ -1,14 +1,29 @@
+# Secrets / local config (keep .env.example tracked)
 .env
+.env.*
+!.env.example
+# Local scratch and databases
 .local-tmp/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+# Python caches
 __pycache__/
 *.pyc
-node_modules/
+.pytest_cache/
+.hypothesis/
 .venv/
 venv/
+# Build output
+node_modules/
 dist/
 build/
 target/
-.DS_Store
-data/
-artifacts/synthetic-*/
 *.tsbuildinfo
+.DS_Store
+# Generated at run time; the source of truth is docs/Data and FAQs/data.zip (tracked).
+# Root-anchored/explicit on purpose: the old unanchored "data/" rule hid any directory named data.
+/data/
+docs/Data and FAQs/data/
+artifacts/synthetic-*/

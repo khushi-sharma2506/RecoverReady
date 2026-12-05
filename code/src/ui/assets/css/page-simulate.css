@@ -1,0 +1,310 @@
+/* simulate page styles (loaded after app.css). Everything is scoped to [data-page="simulate"] so it survives shell changes. */
+
+[data-page="simulate"] {
+  --sim-radius: 20px;
+  --sim-radius-sm: 14px;
+  --sim-shadow: 0 1px 2px rgba(28, 23, 20, 0.04), 0 8px 24px rgba(28, 23, 20, 0.06);
+  --sim-shadow-hover: 0 2px 4px rgba(28, 23, 20, 0.05), 0 18px 40px rgba(92, 15, 19, 0.14);
+}
+
+/* ---------- hero head: large, confident type; it steps aside once a run starts ---------- */
+[data-page="simulate"] .page-head h1 { font-size: clamp(40px, 5.2vw, 64px); letter-spacing: -0.03em; line-height: 1.02; }
+[data-page="simulate"] .page-head .lede { font-size: clamp(16px, 1.5vw, 19px); line-height: 1.5; max-width: 58ch; }
+[data-page="simulate"][data-phase="run"] .page-head,
+[data-page="simulate"][data-phase="walk"] .page-head { display: none; }
+
+/* ---------- setup ---------- */
+[data-page="simulate"] .setup { gap: 28px; }
+[data-page="simulate"] .setup > .card { border-radius: var(--sim-radius); box-shadow: var(--sim-shadow); padding: 28px; }
+[data-page="simulate"] .setup .card-head h2 { font-size: 26px; letter-spacing: -0.015em; }
+[data-page="simulate"] .scenario-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+[data-page="simulate"] .scenario-card {
+  border-radius: var(--sim-radius-sm); padding: 20px 20px 18px; gap: 10px; background: var(--surface-2);
+  border: 1px solid var(--border); box-shadow: 0 1px 2px rgba(28, 23, 20, 0.03);
+  transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), border-color var(--dur-1) ease, background var(--dur-1) ease;
+}
+[data-page="simulate"] .scenario-card:hover { transform: translateY(-3px); box-shadow: var(--sim-shadow-hover); border-color: var(--rule); background: var(--surface); }
+[data-page="simulate"] .scenario-card:active { transform: translateY(-1px); }
+[data-page="simulate"] .scenario-card h3 { font-size: 22px; letter-spacing: -0.012em; line-height: 1.12; }
+[data-page="simulate"] .scenario-card p { font-size: 14px; line-height: 1.5; }
+[data-page="simulate"] .scenario-card[aria-pressed="true"] {
+  background: var(--surface); border-color: var(--brand-red); box-shadow: 0 0 0 1px var(--brand-red), var(--sim-shadow-hover);
+}
+[data-page="simulate"] .scenario-card::before { height: 4px; }
+[data-page="simulate"] .chip { border-radius: 999px; height: 24px; padding: 0 10px; }
+
+[data-page="simulate"] .launch { gap: 18px; background: rgba(255, 255, 255, 0.82); backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); }
+[data-page="simulate"] .launch h2 { font-size: 30px; letter-spacing: -0.02em; }
+[data-page="simulate"] .launch .btn.lg { height: 52px; border-radius: 14px; font-size: 17px; font-weight: 700; box-shadow: 0 8px 20px rgba(215, 30, 40, 0.28); }
+[data-page="simulate"] .launch .btn.lg.dark { box-shadow: 0 8px 20px rgba(28, 23, 20, 0.22); }
+[data-page="simulate"] .launch .btn.lg[disabled] { box-shadow: none; }
+[data-page="simulate"] .launch .btn:not([disabled]):hover { transform: translateY(-1px); }
+[data-page="simulate"] .launch .btn:not([disabled]):active { transform: translateY(1px); }
+[data-page="simulate"] .launch-empty { border-radius: var(--sim-radius-sm); border: 1px dashed var(--rule); background: var(--surface-2); padding: 18px; text-align: left; }
+[data-page="simulate"] .launch-meta { display: grid; grid-template-columns: auto 110px; gap: 8px 12px; align-items: center; }
+[data-page="simulate"] .launch-meta .note { grid-column: 1 / -1; }
+[data-page="simulate"] .launch .kv { padding: 4px 0; }
+
+/* ---------- engine run ---------- */
+[data-page="simulate"] .theatre { border-radius: var(--sim-radius); box-shadow: var(--sim-shadow); border-color: var(--border); }
+[data-page="simulate"] .engine { padding: 44px 40px; }
+[data-page="simulate"] .engine .scene-copy h2 { font-size: clamp(30px, 3.4vw, 44px); letter-spacing: -0.025em; }
+[data-page="simulate"] .run-bar { height: 6px; border-radius: 999px; background: var(--hairline); overflow: hidden; }
+[data-page="simulate"] .run-bar-fill { display: block; height: 100%; background: linear-gradient(90deg, var(--brand-red), var(--brand-gold)); transform: scaleX(0); transform-origin: left center; transition: transform 320ms var(--ease-out); }
+[data-page="simulate"] .run-status { font-weight: 600; color: var(--ink); }
+[data-page="simulate"] .engine li { padding: 13px 0; font-size: 15.5px; }
+[data-page="simulate"] .engine li[data-state="todo"] { opacity: 0.55; }
+[data-page="simulate"] .engine li[data-state="active"] { transform: translateX(4px); transition: transform var(--dur-2) var(--ease-out), color var(--dur-2) ease; font-weight: 600; }
+[data-page="simulate"] .engine li[data-state="done"] .mk { background: var(--good-text); border-color: var(--good-text); }
+
+/* ---------- walkthrough shell ---------- */
+[data-page="simulate"] .theatre-head { padding: 22px 28px 14px; }
+[data-page="simulate"] .theatre-head .title strong { font-size: 24px; letter-spacing: -0.015em; }
+[data-page="simulate"] .rail { padding: 0 28px 18px; gap: 8px; }
+[data-page="simulate"] .rail button { padding-top: 12px; }
+[data-page="simulate"] .rail button::before,
+[data-page="simulate"] .rail button .fill { height: 4px; border-radius: 999px; }
+[data-page="simulate"] .rail button[data-state="done"] .fill { background: var(--brand-wine); }
+[data-page="simulate"] .rail button[data-state="current"] .t { font-weight: 700; }
+[data-page="simulate"] .rail button:focus-visible { outline-offset: 2px; border-radius: 6px; }
+[data-page="simulate"] .stage { padding: 44px 40px 40px; min-height: 0; }
+[data-page="simulate"] .scene { gap: 56px; grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); }
+[data-page="simulate"] .scene.wide { grid-template-columns: minmax(0, 1fr); }
+[data-page="simulate"] .scene-copy { gap: 16px; position: sticky; top: calc(var(--appbar-h) + 16px); }
+[data-page="simulate"] .scene.wide .scene-copy { position: static; }
+[data-page="simulate"] .scene-copy h2 { font-size: clamp(30px, 3.2vw, 42px); letter-spacing: -0.025em; line-height: 1.05; }
+[data-page="simulate"] .scene-copy p { font-size: 16px; line-height: 1.55; }
+[data-page="simulate"] .figures { border-radius: var(--sim-radius-sm); box-shadow: var(--sim-shadow); border-color: var(--border); }
+[data-page="simulate"] .figures dd { font-size: 32px; }
+[data-page="simulate"] .figures dd.txt { font-size: 17px; }
+[data-page="simulate"] .theatre-foot { padding: 16px 28px; background: rgba(250, 247, 242, 0.85); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+[data-page="simulate"] .theatre-foot .btn { height: 42px; border-radius: 999px; padding: 0 20px; }
+[data-page="simulate"] .theatre-foot .btn.primary { box-shadow: 0 6px 16px rgba(215, 30, 40, 0.26); }
+[data-page="simulate"] .theatre-foot .btn:not([disabled]):hover { transform: translateY(-1px); }
+[data-page="simulate"] .theatre-head .btn { border-radius: 999px; height: 34px; padding: 0 14px; }
+[data-page="simulate"] .stack > .row .btn { border-radius: 999px; }
+[data-page="simulate"] .stack > .row { margin-bottom: 4px; }
+[data-page="simulate"] .stack { gap: 14px; }
+
+/* ---------- evidence blocks ---------- */
+[data-page="simulate"] .estate { gap: 8px; }
+[data-page="simulate"] .estate .wl { border-radius: 10px; padding: 10px 11px; }
+[data-page="simulate"] .estate .wl.hit { box-shadow: 0 6px 16px rgba(92, 15, 19, 0.22); }
+[data-page="simulate"] .legend-inline i { border-radius: 4px; }
+[data-page="simulate"] .rules .chip { height: 28px; }
+
+[data-page="simulate"] .trust-row { padding: 14px 0; grid-template-columns: 180px minmax(0, 1fr); }
+[data-page="simulate"] .pt { border-radius: 8px; height: 28px; }
+[data-page="simulate"] .pt.chosen { box-shadow: 0 2px 8px rgba(10, 172, 35, 0.14); }
+
+[data-page="simulate"] .tmatrix td.c { border-radius: 10px; height: 40px; transition: transform var(--dur-1) var(--ease-out); }
+[data-page="simulate"] .tmatrix td.c:hover { transform: translateY(-1px); }
+[data-page="simulate"] .tmatrix td.c .lbl { display: inline-block; margin-left: 6px; vertical-align: middle; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+[data-page="simulate"] .tmatrix td.c.ok .lbl { color: var(--good-text); }
+[data-page="simulate"] .tmatrix td.c.down .lbl { color: var(--critical-text); }
+[data-page="simulate"] .tmatrix td.c.chosen { font-size: 13px; }
+
+[data-page="simulate"] .wave-col h4 { border-bottom-width: 3px; border-color: var(--brand-wine); }
+[data-page="simulate"] .wl-card { border-radius: 12px; padding: 11px 12px; box-shadow: 0 1px 2px rgba(28, 23, 20, 0.04); transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), border-color var(--dur-1) ease; }
+[data-page="simulate"] .wl-card:hover { transform: translateY(-2px); box-shadow: var(--sim-shadow-hover); }
+[data-page="simulate"] .wl-card.cp { box-shadow: inset 4px 0 0 var(--brand-red), 0 1px 2px rgba(28, 23, 20, 0.04); }
+[data-page="simulate"] .wl-card.cp:hover { box-shadow: inset 4px 0 0 var(--brand-red), var(--sim-shadow-hover); }
+[data-page="simulate"] .path .node { border-radius: 999px; padding: 4px 12px; }
+
+[data-page="simulate"] .recs li { padding: 14px 0; font-size: 15px; }
+
+/* verdict stamp: bolder, rounder, still tilted */
+[data-page="simulate"] .stamp { border-radius: 16px; border-width: 4px; font-size: clamp(38px, 5vw, 56px); padding: 16px 28px 16px 20px; letter-spacing: 0.01em; background: rgba(255, 255, 255, 0.7); }
+[data-page="simulate"] .stamp svg { width: 44px; height: 44px; }
+[data-page="simulate"] .headline { font-size: clamp(22px, 2.4vw, 30px); letter-spacing: -0.015em; line-height: 1.2; }
+
+/* ---------- final report ---------- */
+[data-page="simulate"] .report-hero { padding: 40px; }
+[data-page="simulate"] .report-hero h2 { font-size: clamp(32px, 4vw, 52px); letter-spacing: -0.03em; line-height: 1.04; }
+[data-page="simulate"] .report-body { padding: 32px 40px 40px; }
+
+/* ---------- tablet ---------- */
+@media (max-width: 1100px) {
+  [data-page="simulate"] .stage, [data-page="simulate"] .engine { padding: 32px 28px; }
+  [data-page="simulate"] .scene { gap: 36px; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); }
+  [data-page="simulate"] .trust-row { grid-template-columns: 150px minmax(0, 1fr); }
+  [data-page="simulate"] .scene-copy { position: static; }
+}
+
+/* ---------- phone ---------- */
+@media (max-width: 700px) {
+  [data-page="simulate"] .page-head h1 { font-size: 40px; }
+  [data-page="simulate"] .setup { gap: 16px; }
+  [data-page="simulate"] .setup > .card { padding: 20px 16px; border-radius: 18px; }
+  /* scenarios become a swipeable row so the Run button stays close to the chosen card */
+  [data-page="simulate"] .scenario-grid {
+    display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 12px; margin: 0 -16px; padding: 4px 16px 14px;
+    scrollbar-width: none;
+  }
+  [data-page="simulate"] .scenario-grid::-webkit-scrollbar { display: none; }
+  [data-page="simulate"] .scenario-card { flex: 0 0 78%; scroll-snap-align: center; }
+  [data-page="simulate"] .launch { position: static; }
+  [data-page="simulate"] .engine { padding: 26px 18px; gap: 22px; }
+  [data-page="simulate"] .theatre-head { padding: 18px 16px 12px; }
+  [data-page="simulate"] .theatre-head .title strong { font-size: 21px; }
+  [data-page="simulate"] .rail { padding: 0 16px 14px; grid-auto-columns: minmax(84px, 1fr); }
+  [data-page="simulate"] .stage { padding: 24px 16px 26px; }
+  [data-page="simulate"] .scene, [data-page="simulate"] .engine { grid-template-columns: minmax(0, 1fr); }
+  [data-page="simulate"] .scene { gap: 24px; }
+  [data-page="simulate"] .scene-copy h2 { font-size: 30px; }
+  [data-page="simulate"] .scene-copy p { font-size: 15.5px; }
+  [data-page="simulate"] .figures dd { font-size: 28px; }
+  [data-page="simulate"] .trust-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  [data-page="simulate"] .trust-row .who { display: flex; gap: 8px; align-items: baseline; }
+  [data-page="simulate"] .theatre-foot { padding: 12px 16px; position: sticky; bottom: 0; z-index: 5; }
+  [data-page="simulate"] .theatre-foot .kbd-hint { display: none; }
+  [data-page="simulate"] .theatre-foot .btn { padding: 0 16px; }
+  [data-page="simulate"] .tmatrix td.c .lbl { display: none; }
+  [data-page="simulate"] .tmatrix td.c.chosen { font-size: 11px; }
+  [data-page="simulate"] .report-hero { padding: 24px 18px; }
+  [data-page="simulate"] .report-body { padding: 20px 16px 28px; }
+  [data-page="simulate"] .stamp { font-size: 34px; padding: 12px 20px 12px 14px; }
+  [data-page="simulate"] .stamp svg { width: 34px; height: 34px; }
+}
+
+@media (hover: none) {
+  [data-page="simulate"] .scenario-card:hover, [data-page="simulate"] .wl-card:hover { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-page="simulate"] *, [data-page="simulate"] *::before, [data-page="simulate"] *::after {
+    animation: none !important; transition: none !important; scroll-behavior: auto !important;
+  }
+  [data-page="simulate"] .engine li[data-state="active"] { transform: none; }
+  [data-page="simulate"] .scenario-card:hover, [data-page="simulate"] .wl-card:hover,
+  [data-page="simulate"] .theatre-foot .btn:hover, [data-page="simulate"] .tmatrix td.c:hover { transform: none; }
+}
+
+/* tablet: let text figures wrap instead of clipping */
+@media (max-width: 1100px) {
+  [data-page="simulate"] .figures dd.txt { font-size: 15px; overflow-wrap: anywhere; white-space: normal; line-height: 1.25; }
+}
+/* phone: keep the walkthrough footer to one balanced row */
+@media (max-width: 700px) {
+  [data-page="simulate"] .theatre-foot { flex-wrap: nowrap; gap: 8px; padding: 10px 12px; }
+  [data-page="simulate"] .theatre-foot .btn { height: 40px; padding: 0 14px; white-space: nowrap; }
+  [data-page="simulate"] .theatre-foot .btn.primary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; justify-content: center; }
+  [data-page="simulate"] .theatre-foot > .row { flex: 0 0 auto; }
+  [data-page="simulate"] .theatre-foot .counter { font-size: 12px; white-space: nowrap; }
+}
+
+/* =====================================================================================
+   Full-screen slides: each walkthrough step fills the viewport under the sticky header
+   (and the role banner, if present) and scrolls inside its own panel, never the page.
+   --sim-top is measured from the real header in walkthrough.js; the fallback uses the shell variables.
+   ===================================================================================== */
+html.sim-slides { overflow-y: hidden; scrollbar-gutter: stable; }
+
+[data-page="simulate"] .theatre.slides {
+  --sim-top: calc(var(--masthead-h, 56px) + var(--tabbar-h, 46px) + 3px);
+  display: flex; flex-direction: column;
+  height: calc(100vh - var(--sim-top) - 16px);
+  height: calc(100dvh - var(--sim-top) - 16px);
+  min-height: 380px;
+}
+[data-page="simulate"] .theatre.slides .theatre-head,
+[data-page="simulate"] .theatre.slides .rail,
+[data-page="simulate"] .theatre.slides .theatre-foot { flex: 0 0 auto; }
+[data-page="simulate"] .stage-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+[data-page="simulate"] .theatre.slides .stage-wrap { overflow: hidden; }
+[data-page="simulate"] .theatre.slides .stage { flex: 1 1 auto; min-height: 0; padding: clamp(14px, 2.4vh, 30px) clamp(16px, 2.6vw, 40px) 0; overflow: hidden; display: flex; flex-direction: column; }
+[data-page="simulate"] .theatre.slides .stage > .scene { flex: 1 1 auto; min-height: 0; align-items: stretch; gap: clamp(20px, 3.4vw, 48px); }
+[data-page="simulate"] .theatre.slides .stage > .callout { flex: 0 0 auto; }
+
+/* compact chrome so the slide gets the room */
+[data-page="simulate"] .theatre.slides .theatre-head { padding: 10px 24px 6px; gap: 8px 16px; }
+[data-page="simulate"] .theatre.slides .theatre-head .title strong { font-size: 19px; }
+[data-page="simulate"] .theatre.slides .theatre-head .btn { height: 30px; padding: 0 12px; }
+[data-page="simulate"] .theatre.slides .rail { padding: 0 24px 8px; }
+[data-page="simulate"] .theatre.slides .rail button { padding-top: 9px; }
+[data-page="simulate"] .theatre.slides .theatre-foot { padding: 8px 24px; }
+[data-page="simulate"] .theatre.slides .theatre-foot .btn { height: 38px; }
+[data-page="simulate"] .head-actions { flex-wrap: wrap; }
+
+/* the two columns scroll on their own; a slim visible bar plus a fade tells you there is more */
+[data-page="simulate"] .theatre.slides .scene-copy,
+[data-page="simulate"] .theatre.slides .scene-evidence {
+  position: static; min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain;
+  padding-bottom: 72px; scrollbar-width: thin; scrollbar-color: var(--rule) transparent;
+}
+[data-page="simulate"] .theatre.slides .scene-copy > *,
+[data-page="simulate"] .theatre.slides .scene-evidence > * { flex-shrink: 0; }
+[data-page="simulate"] .theatre.slides .scene-copy { gap: 12px; padding-right: 10px; }
+[data-page="simulate"] .theatre.slides .scene-copy h2 { font-size: clamp(24px, 2.7vw, 36px); }
+[data-page="simulate"] .theatre.slides .scene-copy p { font-size: clamp(14px, 1.15vw, 16px); line-height: 1.5; }
+[data-page="simulate"] .theatre.slides .scene-evidence { gap: 14px; padding-right: 8px; }
+[data-page="simulate"] .theatre.slides .figures dd { font-size: clamp(22px, 2.4vw, 30px); }
+[data-page="simulate"] .theatre.slides .estate { gap: 6px; }
+[data-page="simulate"] .theatre.slides .trust-row { padding: 8px 0; }
+[data-page="simulate"] .theatre.slides .recs li { padding: 9px 0; }
+[data-page="simulate"] .theatre.slides .stamp { font-size: clamp(30px, 4vw, 48px); padding: 10px 22px 10px 16px; }
+[data-page="simulate"] .theatre.slides .tmatrix td.c { height: 32px; }
+[data-page="simulate"] .scene-copy::-webkit-scrollbar, [data-page="simulate"] .scene-evidence::-webkit-scrollbar, [data-page="simulate"] .scene::-webkit-scrollbar { width: 8px; }
+[data-page="simulate"] .scene-copy::-webkit-scrollbar-thumb, [data-page="simulate"] .scene-evidence::-webkit-scrollbar-thumb, [data-page="simulate"] .scene::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 8px; }
+[data-page="simulate"] [data-fade][data-more="down"] { -webkit-mask-image: linear-gradient(#000 calc(100% - 90px), transparent); mask-image: linear-gradient(#000 calc(100% - 90px), transparent); }
+[data-page="simulate"] [data-fade][data-more="both"] { -webkit-mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 90px), transparent); mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 90px), transparent); }
+[data-page="simulate"] [data-fade][data-more="up"] { -webkit-mask-image: linear-gradient(transparent, #000 28px); mask-image: linear-gradient(transparent, #000 28px); }
+
+/* slide transition: vertical, matching the scroll direction (transform + opacity only) */
+[data-page="simulate"] .theatre.slides .scene { animation: simSlideIn 520ms var(--ease-out) both; }
+[data-page="simulate"] .theatre.slides .stage[data-dir="back"] .scene { animation-name: simSlideInBack; }
+@keyframes simSlideIn { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }
+@keyframes simSlideInBack { from { opacity: 0; transform: translateY(-40px); } to { opacity: 1; transform: none; } }
+
+/* scroll-down cue, centred at the bottom of the step */
+[data-page="simulate"] .scroll-cue {
+  position: absolute; left: 50%; bottom: 8px; z-index: 3; translate: -50% 0;
+  display: inline-flex; flex-direction: column; align-items: center; gap: 0; padding: 6px 16px 4px;
+  border: 1px solid var(--border); border-radius: 999px; background: rgba(255, 255, 255, 0.92);
+  box-shadow: var(--sim-shadow); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+[data-page="simulate"] .scroll-cue[hidden] { display: none; }
+[data-page="simulate"] .scroll-cue:hover { border-color: var(--brand-red); color: var(--brand-red-700, var(--brand-red)); }
+[data-page="simulate"] .scroll-cue .chev { width: 22px; height: 22px; fill: none; stroke: var(--brand-red); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; animation: simCue 1.6s var(--ease-out) infinite; }
+@keyframes simCue { 0%, 100% { transform: translateY(-2px); opacity: 0.55; } 50% { transform: translateY(3px); opacity: 1; } }
+
+/* report step: ordinary page flow again */
+[data-page="simulate"] .theatre:not(.slides) .stage-wrap { display: block; }
+[data-page="simulate"] .etatext { font-variant-numeric: tabular-nums; }
+
+/* short screens: drop secondary chrome before squeezing the content */
+@media (max-height: 820px) {
+  [data-page="simulate"] .theatre.slides .rail button .n { display: none; }
+  [data-page="simulate"] .theatre.slides .theatre-head .title > span:not(.mono) { display: none; }
+  [data-page="simulate"] .theatre.slides .theatre-foot .kbd-hint { display: none; }
+}
+
+/* phones and narrow tablets: one column; the whole step scrolls as a single panel */
+@media (max-width: 860px) {
+  [data-page="simulate"] .theatre.slides .stage > .scene {
+    display: block; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 76px;
+    scrollbar-width: thin; scrollbar-color: var(--rule) transparent;
+  }
+  [data-page="simulate"] .theatre.slides .scene-copy,
+  [data-page="simulate"] .theatre.slides .scene-evidence { overflow: visible; max-height: none; padding: 0; }
+  [data-page="simulate"] .theatre.slides .scene-evidence { margin-top: 16px; }
+  [data-page="simulate"] .theatre.slides .scene-copy h2 { font-size: 26px; }
+  [data-page="simulate"] .theatre.slides .theatre-head { padding: 8px 14px 4px; }
+  [data-page="simulate"] .theatre.slides .theatre-head .title > span { display: none; }
+  [data-page="simulate"] .theatre.slides .theatre-head .title strong { font-size: 17px; }
+  [data-page="simulate"] .theatre.slides .head-actions { gap: 4px; flex-wrap: nowrap; width: 100%; justify-content: space-between; }
+  [data-page="simulate"] .theatre.slides .head-actions .btn { padding: 0 8px; font-size: 12.5px; gap: 4px; white-space: nowrap; }
+  [data-page="simulate"] .theatre.slides .head-actions .btn svg { display: none; }
+  [data-page="simulate"] .theatre.slides .rail { padding: 0 14px 6px; }
+  [data-page="simulate"] .theatre.slides .rail button .t { font-size: 11.5px; }
+  [data-page="simulate"] .theatre.slides .stage { padding: 12px 14px 0; }
+  [data-page="simulate"] .theatre.slides .theatre-foot { position: static; padding: 6px 12px; }
+  [data-page="simulate"] .theatre.slides .theatre-foot .counter,
+  [data-page="simulate"] .theatre.slides .etatext { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-page="simulate"] .scroll-cue .chev { animation: none; opacity: 1; }
+  [data-page="simulate"] .theatre.slides .scene { animation: none; }
+}

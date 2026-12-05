@@ -1,8 +1,10 @@
+# Runtime
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
 pydantic>=2.8,<3
-pandas>=2.2,<3
 networkx>=3.3,<4
+# Test / preflight (also needed by scripts/submission_preflight.py: TestClient uses httpx)
 pytest>=8.3,<9
 hypothesis>=6.100,<7
 httpx>=0.27,<1
+# pandas was removed: no module under code/ or scripts/ imports it (verified by grep and a clean-venv test run).

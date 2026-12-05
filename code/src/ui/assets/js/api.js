@@ -1,5 +1,5 @@
 // Thin, defensive client for the RecoverReady API. Same-origin only; identity travels in headers.
-import { state } from "./state.js";
+import { state, forbiddenMessage } from "./state.js";
 
 const BASE = "/api/v1";
 const DEFAULT_TIMEOUT_MS = 20000;
@@ -64,7 +64,15 @@ async function request(method, path, { body, signal, timeout = DEFAULT_TIMEOUT_M
   if (text) {
     try { data = JSON.parse(text); } catch { data = { detail: text.slice(0, 300) }; }
   }
-  if (!res.ok) throw new ApiError(describeError(res.status, data), res.status, data?.detail);
+  if (!res.ok) {
+    if (res.status === 403) {
+      // Persona-aware wording; main.js listens and shows it as a toast. Other errors pass through untouched.
+      const message = forbiddenMessage(typeof data?.detail === "string" ? data.detail : "");
+      window.dispatchEvent(new CustomEvent("rr:forbidden", { detail: { message } }));
+      throw new ApiError(message, 403, data?.detail);
+    }
+    throw new ApiError(describeError(res.status, data), res.status, data?.detail);
+  }
   return data;
 }
 

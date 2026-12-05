@@ -8,6 +8,16 @@
   <title>RecoverReady · Recovery Readiness Simulator</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/css/app.css">
+  <link rel="stylesheet" href="/assets/css/page-overview.css">
+  <link rel="stylesheet" href="/assets/css/page-simulate.css">
+  <link rel="stylesheet" href="/assets/css/page-whatif.css">
+  <link rel="stylesheet" href="/assets/css/page-points.css">
+  <link rel="stylesheet" href="/assets/css/page-dependencies.css">
+  <link rel="stylesheet" href="/assets/css/page-restore.css">
+  <link rel="stylesheet" href="/assets/css/page-results.css">
+  <link rel="stylesheet" href="/assets/css/page-reports.css">
+  <link rel="stylesheet" href="/assets/css/theme-header.css">
+  <link rel="stylesheet" href="/assets/css/scrollstory.css">
   <script type="module" src="/assets/js/main.js"></script>
 </head>
 <body>
@@ -20,12 +30,12 @@
           <path d="M9 17.5a7 7 0 1 1 2.05 4.95" />
           <path d="M8 23v-5h5" />
         </svg>
-        <span class="brand-text"><strong>RecoverReady</strong><span>Recovery readiness simulator</span></span>
+        <span class="brand-text"><strong>RecoverReady</strong><span>Data Protection &amp; Recovery Simulator</span></span>
       </a>
       <div class="topbar-status" aria-live="polite">
         <span class="pill pill-sim" title="No production systems are touched. All data is synthetic.">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 2.5 4v4c0 3.2 2.3 5.7 5.5 6.5 3.2-.8 5.5-3.3 5.5-6.5V4z"/></svg>
-          Simulation only &middot; synthetic data
+          <span class="label">Simulation only<span class="long">&middot; synthetic data</span></span>
         </span>
         <span class="pill pill-live" id="api-status" data-state="checking">
           <span class="dot" aria-hidden="true"></span><span class="label">Checking API&hellip;</span>
@@ -35,36 +45,35 @@
           <span class="label">Audit chain&hellip;</span>
         </span>
       </div>
-      <div class="identity">
-        <label class="identity-field">
-          <span>Acting as</span>
-          <input id="actor-input" type="text" maxlength="40" autocomplete="off" spellcheck="false">
-        </label>
-        <label class="identity-field">
-          <span>Role</span>
-          <select id="role-select">
-            <option value="Viewer">Viewer</option>
-            <option value="AppOwner">Application owner</option>
-            <option value="BackupEngineer">Backup engineer</option>
-            <option value="RecoveryApprover">Recovery approver</option>
-          </select>
-        </label>
+      <div class="identity persona-switch" role="group" aria-label="Acting persona">
+        <span class="persona-switch-label" aria-hidden="true">Acting as</span>
+        <div class="seg" id="persona-seg">
+          <button type="button" class="seg-btn" data-persona="operator" aria-pressed="false" aria-label="Operator persona, actor operator.one"><span class="seg-name">Operator</span><span class="seg-actor">operator.one</span></button>
+          <button type="button" class="seg-btn" data-persona="approver" aria-pressed="false" aria-label="Approver persona, actor approver.one"><span class="seg-name">Approver</span><span class="seg-actor">approver.one</span></button>
+        </div>
       </div>
     </header>
     <nav class="tabbar" aria-label="Primary">
       <div class="tabbar-inner" id="tabbar">
-        <a class="tab" href="#/overview" data-route="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4zm10 7h6v-9h-6zM4 20h6v-4H4zm10-11h6V4h-6z"/></svg>Overview</a>
-        <a class="tab" href="#/simulate" data-route="simulate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Simulate</a>
-        <a class="tab" href="#/what-if" data-route="what-if"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>What-if lab</a>
+        <a class="tab" href="#/overview" data-route="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4zm10 7h6v-9h-6zM4 20h6v-4H4zm10-11h6V4h-6z"/></svg><span class="tab-label">Overview</span></a>
+        <a class="tab" href="#/simulate" data-route="simulate" data-hide-for="approver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Simulate</a>
+        <a class="tab" href="#/what-if" data-route="what-if" data-hide-for="approver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>What-if lab</a>
         <span class="tab-sep" aria-hidden="true"></span>
         <a class="tab" href="#/points" data-route="points"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Backup trust</a>
-        <a class="tab" href="#/dependencies" data-route="dependencies"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11 16.5 7M7.5 13l9 4"/></svg>Dependencies</a>
+        <a class="tab" href="#/dependencies" data-route="dependencies" data-hide-for="approver"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11 16.5 7M7.5 13l9 4"/></svg>Dependencies</a>
         <span class="tab-sep" aria-hidden="true"></span>
         <a class="tab" href="#/restore" data-route="restore"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/></svg>Controlled restore</a>
         <a class="tab" href="#/reports" data-route="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>Reports &amp; audit</a>
         <span class="tab-ink no-anim" aria-hidden="true"></span>
       </div>
     </nav>
+    <div class="role-banner" id="role-banner" role="note" aria-label="Current persona" data-persona="operator">
+      <div class="role-banner-inner">
+        <span class="role-banner-chip" id="role-banner-chip"></span>
+        <span class="role-banner-text" id="role-banner-text"></span>
+        <button type="button" class="role-banner-switch" id="role-banner-switch"></button>
+      </div>
+    </div>
   </div>
 
   <div class="layout">

@@ -21,11 +21,12 @@ export const STEPS = [
   { key: "report", label: "Final report", sections: [] },
 ];
 const REPORT = STEPS.length - 1;
-const DWELL_MS = 8000;
+/** Reading time per step: scales with how much text the step shows, kept between 7 and 12 seconds. */
+const dwellFor = (chars) => Math.round(Math.min(12000, Math.max(7000, 4500 + chars * 5)));
 
 const svgIcon = (d, cls) => s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", class: cls || null }, s("path", { d }));
 const ICON = {
-  play: "M8 5v14l11-7z", pause: "M7 5h3v14H7zM14 5h3v14h-3z", back: "M15 6l-6 6 6 6", next: "M9 6l6 6-6 6",
+  play: "M8 5v14l11-7z", pause: "M7 5h3v14H7zM14 5h3v14h-3z", back: "M15 6l-6 6 6 6", next: "M9 6l6 6-6 6", down: "M6 9l6 6 6-6",
   skip: "M5 5v14l9-7zM16 5h3v14h-3z", doc: "M7 3h7l5 5v13H7zM14 3v5h5",
 };
 
@@ -60,8 +61,8 @@ function pathOf(ids, minutes) {
     parts.push(h("span.node", { text: id, style: { "--i": String(i) } }));
   });
   return h("div.stack", { style: { gap: "8px" } },
-    h("div.path", { role: "img", "aria-label": `Critical path ${ids.join(" then ")}, ${fmtMinutes(minutes)}` }, parts),
-    h("p.small.muted", { text: `Critical path: ${fmtMinutes(minutes)} from the incident until the last workload on it is online.` }));
+    h("div.path", { role: "img", "aria-label": `Critical path ${ids.join(" then ")}, restore durations summing to ${fmtMinutes(minutes)}` }, parts),
+    h("p.small.muted", { text: `Sum of the restore durations along this chain: ${fmtMinutes(minutes)}. This is work along the chain, not the clock time from the incident, because restores overlap.` }));
 }
 
 /* ---------- the walkthrough ---------- */
@@ -70,7 +71,7 @@ function pathOf(ids, minutes) {
  * result: SimulationResult; rep: report (may be null if it failed to load); ref: reference data.
  * Returns {el, cleanup}.
  */
-export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = false, startAt = 0, onReplay, onNew } = {}) {
+export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = false, startAt = 0, onReplay, onNew, actions = [] } = {}) {
   const plans = result.workload_plans || [];
   const onSelect = (p) => openPlanDrawer(p, result);
   const scenario = ref.scenarios.find((x) => x.scenario_id === result.scenario_id) || sectionByNo(rep, 2)?.[1] || {};
@@ -79,10 +80,14 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
   let reportSection = null;
   let playing = startAt === 0 && !reducedMotion();
   let timer = null;
+  let eta = null;
+  let dueAt = 0;
+  const root = document.documentElement;
+  const appbar = document.querySelector(".appbar");
 
   /* ---- chrome ---- */
   const rail = h("div.rail", { role: "tablist", "aria-label": "Walkthrough steps" });
-  rail.style.setProperty("--dwell", `${DWELL_MS}ms`);
+  rail.style.setProperty("--dwell", "8000ms");
   const railButtons = STEPS.map((st, i) => h("button", { type: "button", role: "tab", on: { click: () => { pause(); go(i); } } },
     h("span.fill", { "aria-hidden": "true" }),
     h("span.n", { text: String(i + 1).padStart(2, "0") }),
@@ -93,22 +98,29 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
   const skipBtn = h("button.btn.sm.ghost", { type: "button", on: { click: () => { pause(); go(REPORT); } } }, svgIcon(ICON.skip, "fill"), "Skip to report");
   const backBtn = h("button.btn", { type: "button", on: { click: () => { pause(); go(index - 1); } } }, svgIcon(ICON.back), "Back");
   const nextBtn = h("button.btn.primary", { type: "button", on: { click: () => { pause(); if (index === REPORT) onNew?.(); else go(index + 1); } } });
-  const counter = h("span.small.muted");
-  const stage = h("div.stage", { "aria-live": "polite" });
-  stage.addEventListener("click", (e) => { if (playing && e.target.closest("button, a, .mark, tr, [tabindex]")) pause(); });
+  const counter = h("span.small.muted.counter");
+  const stage = h("div.stage");
+  const cueLabel = h("span.cue-label");
+  const cue = h("button.scroll-cue", { type: "button", on: { click: () => { pause(); go(index + 1, { focus: true }); } } },
+    cueLabel, svgIcon(ICON.down, "chev"));
+  const stageWrap = h("div.stage-wrap", null, stage, cue);
+  const announce = h("p.sr-only", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  stage.addEventListener("click", (e) => { if (playing && e.target.isConnected && e.target.closest("button, a, .mark, tr, [tabindex]")) pause(); });
 
   const head = h("div.theatre-head", null,
     h("div.title", null,
       h("strong", { text: result.scenario_name }),
       h("span.mono", { text: result.simulation_id }),
       h("span", { text: stored ? "Stored run, replayed" : elapsedMs != null ? `Simulated in ${fmtInt(elapsedMs)} ms · saved and audited` : "Saved and audited" })),
-    h("div.row", { style: { gap: "6px" } }, playBtn, skipBtn));
+    h("div.row.head-actions", { style: { gap: "6px" } }, actions, playBtn, skipBtn));
   const foot = h("div.theatre-foot", null, backBtn,
-    h("span.row", { style: { gap: "8px" } }, counter, h("span.small.muted", null, h("span.kbd", { text: "←" }), " ", h("span.kbd", { text: "→" }), " to move")),
+    h("span.row", { style: { gap: "8px" } }, counter, h("span.small.muted.etatext"), h("span.small.muted.kbd-hint", null, h("span.kbd", { text: "←" }), " ", h("span.kbd", { text: "→" }), " to move")),
     nextBtn);
-  const el = h("section.theatre", { "aria-label": `Walkthrough of ${result.scenario_name}` }, head, rail, stage, foot);
+  const el = h("section.theatre", { "aria-label": `Walkthrough of ${result.scenario_name}` }, announce, head, rail, stageWrap, foot);
 
   /* ---- navigation ---- */
+  const etaText = foot.querySelector(".etatext");
+  const stopEta = () => { clearInterval(eta); eta = null; etaText.textContent = ""; };
   function setPlayButton() {
     mount(playBtn, svgIcon(playing ? ICON.pause : ICON.play, "fill"), playing ? "Pause" : "Auto-play");
     playBtn.setAttribute("aria-pressed", String(playing));
@@ -116,10 +128,74 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
   }
   function schedule() {
     clearTimeout(timer);
-    if (playing && index < REPORT) timer = setTimeout(() => go(index + 1), DWELL_MS);
+    stopEta();
+    if (!playing || index >= REPORT) return;
+    const dwell = dwellFor(stage.textContent.length);
+    rail.style.setProperty("--dwell", `${dwell}ms`);
+    dueAt = Date.now() + dwell;
+    timer = setTimeout(() => go(index + 1), dwell);
+    const paint = () => { etaText.textContent = `· next in ${Math.max(0, Math.ceil((dueAt - Date.now()) / 1000))}s`; };
+    paint();
+    eta = setInterval(paint, 500);
   }
-  function play() { if (index >= REPORT) index = -1; playing = true; setPlayButton(); if (index < 0) go(0); else schedule(); }
-  function pause() { playing = false; clearTimeout(timer); setPlayButton(); }
+  function restartBar() {
+    const fill = railButtons[Math.max(0, index)].querySelector(".fill");
+    fill.style.setProperty("animation", "none");
+    void fill.offsetWidth;
+    fill.style.removeProperty("animation");
+  }
+  function play() {
+    if (index >= REPORT) index = -1;
+    playing = true;
+    setPlayButton();
+    if (index < 0) go(0);
+    else { restartBar(); schedule(); }
+  }
+  function pause() { playing = false; clearTimeout(timer); stopEta(); setPlayButton(); }
+
+  /* The page itself never scrolls while a slide is showing: the step panel fills what is left under the header. */
+  const tabbar = document.querySelector(".tabbar");
+  const isSticky = (n) => !!n && getComputedStyle(n).position === "sticky";
+  /** Height of whatever header stays pinned to the top (the whole app bar on desktop, only the tab row on phones). */
+  function chromeBottom() {
+    if (isSticky(appbar) && appbar.getBoundingClientRect().height > 0) return appbar.getBoundingClientRect().height;
+    if (isSticky(tabbar)) return tabbar.getBoundingClientRect().height;
+    return 0;
+  }
+  function fitStage() {
+    const top = Math.round(chromeBottom());
+    el.style.setProperty("--sim-top", `${top}px`);
+    return top;
+  }
+  function alignToViewport(smooth) {
+    const top = fitStage();
+    const delta = el.getBoundingClientRect().top - top - 8;
+    if (Math.abs(delta) > 1) window.scrollTo({ top: window.scrollY + delta, behavior: smooth && !reducedMotion() ? "smooth" : "auto" });
+  }
+  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (index < REPORT) fitStage(); }) : null;
+  if (appbar) ro?.observe(appbar);
+  const onResize = () => { if (index < REPORT) { fitStage(); alignToViewport(false); } };
+  window.addEventListener("resize", onResize);
+
+  /* fade + scrollbar affordance on any panel that can scroll */
+  function updateFade(panel) {
+    const more = scrollable(panel);
+    const up = more && panel.scrollTop > 2;
+    const down = more && panel.scrollTop + panel.clientHeight < panel.scrollHeight - 2;
+    panel.dataset.more = up && down ? "both" : up ? "up" : down ? "down" : "none";
+  }
+  const fadeRo = typeof ResizeObserver === "function" ? new ResizeObserver((entries) => entries.forEach((en) => updateFade(en.target.closest("[data-fade]") || en.target))) : null;
+  const panelScroll = (e) => updateFade(e.currentTarget);
+  function watchPanels() {
+    fadeRo?.disconnect();
+    stage.querySelectorAll(".scene, .scene-copy, .scene-evidence").forEach((p) => {
+      p.dataset.fade = "";
+      p.addEventListener("scroll", panelScroll, { passive: true });
+      fadeRo?.observe(p);
+      for (const c of p.children) fadeRo?.observe(c);
+      updateFade(p);
+    });
+  }
 
   function go(i, opts = {}) {
     if (i < 0 || i > REPORT) return;
@@ -131,31 +207,58 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
       b.dataset.state = k < i ? "done" : k === i ? "current" : "todo";
       b.setAttribute("aria-selected", String(k === i));
     });
-    // restart the dwell bar on the current step
-    const fill = railButtons[i].querySelector(".fill");
-    fill.style.setProperty("animation", "none");
-    void fill.offsetWidth;
-    fill.style.removeProperty("animation");
+    restartBar();
 
     backBtn.disabled = i === 0;
     mount(nextBtn, i === REPORT - 1 ? "Open the report" : i === REPORT ? "Run another scenario" : `Next: ${STEPS[i + 1].label}`, svgIcon(ICON.next));
     counter.textContent = `Step ${i + 1} of ${STEPS.length}`;
-    if (i === REPORT) { playing = false; clearTimeout(timer); }
+    if (i === REPORT) { playing = false; clearTimeout(timer); stopEta(); }
     setPlayButton();
     hideTooltip();
+    const slide = i < REPORT;
     stage.classList.toggle("flush", i === REPORT);
+    el.classList.toggle("slides", slide);
+    root.classList.toggle("sim-slides", slide);
+    cue.hidden = !slide;
+    if (slide) cueLabel.textContent = `Next: ${STEPS[i + 1].label}`;
     mount(stage, renderStep(i));
+    announce.textContent = `Step ${i + 1} of ${STEPS.length}: ${STEPS[i].label}. ${stage.querySelector("h2")?.textContent || ""}`;
+    const title = stage.querySelector(".scene-copy h2, .report-hero h2");
+    if (title) { title.tabIndex = -1; if (opts.focus) title.focus({ preventScroll: true }); }
+    watchPanels();
     railButtons[i].scrollIntoView?.({ block: "nearest", inline: "center", behavior: reducedMotion() ? "auto" : "smooth" });
-    if (opts.scroll !== false && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+    if (opts.scroll !== false) {
+      if (slide) alignToViewport(true);
+      else if (el.getBoundingClientRect().top < chromeBottom()) el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+    }
     schedule();
   }
 
+  /* ---- input: no wheel or touch capture; the page scrolls normally. Only the arrow keys move between steps. ---- */
+  const scrollable = (n) => {
+    if (n.scrollHeight - n.clientHeight <= 2) return false;
+    const oy = getComputedStyle(n).overflowY;
+    return oy === "auto" || oy === "scroll";
+  };
+  const step = (dir) => { pause(); go(index + dir, { focus: true }); };
+  const busy = () => !!document.querySelector("#drawer.open, dialog[open]");
+
   function onKey(e) {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.target.closest?.("input, select, textarea, [role=tablist]:not(.rail)")) return;
-    if (document.querySelector("#drawer.open")) return;
-    if (e.key === "ArrowRight" && index < REPORT) { pause(); go(index + 1); }
-    else if (e.key === "ArrowLeft" && index > 0) { pause(); go(index - 1); }
+    if (e.target.closest?.("input, select, textarea, [contenteditable], [role=tablist]:not(.rail), [role=listbox], [role=menu], dialog")) return;
+    if (busy()) return;
+    const k = e.key;
+    if (k !== "ArrowLeft" && k !== "ArrowRight") return;
+    if (e.target.closest?.("button, a, summary, [role=button], [role=tab]") && e.target.closest?.("[role=tab]")) return; // rail tabs keep their own arrows
+    const forward = k === "ArrowRight";
+    if (index === REPORT) {
+      // the report is a normal page: only the Left arrow steps back through the walkthrough
+      if (!forward) { pause(); go(index - 1, { focus: true }); }
+      return;
+    }
+    if (!forward && index === 0) return;
+    e.preventDefault();
+    step(forward ? 1 : -1);
   }
   function onVisibility() { if (document.hidden && playing) pause(); }
   document.addEventListener("keydown", onKey);
@@ -169,13 +272,13 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
         on: { click: () => { pause(); go(REPORT, { section: st.sections[0] }); } } },
       svgIcon(ICON.doc), `In the report: ${st.sections.map((n) => `§${n} ${sectionTitle(sectionByNo(rep, n)?.[0] || "")}`).join(" · ")}`)
       : null;
-    const copy = h("div.scene-copy", null,
+    const copy = h("div.scene-copy", { tabindex: "0", role: "region", "aria-label": `${st.label}: explanation` },
       h("p.step-no", { text: `Step ${String(i + 1).padStart(2, "0")} · ${st.label}` }),
       h("h2", { text: title }),
       paragraphs.filter(Boolean).map((p) => h("p", null, p)),
       figs ? figures(figs) : null,
       tag);
-    const ev = h("div.scene-evidence", null, evidence);
+    const ev = h("div.scene-evidence", { tabindex: "0", role: "region", "aria-label": `${st.label}: evidence` }, evidence);
     const beats = [...copy.children, ...ev.children];
     beats.forEach((b) => b.classList.add("beat"));
     stagger(beats);
@@ -241,7 +344,7 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
     return scene(1, "Which backups can be trusted?", [
       "For each workload the engine walks back from the incident and takes the newest recovery point that passes every trust rule: integrity verified, malware scan clean, immutable where the scenario demands it, and created before any compromise.",
       skipped || none
-        ? [strong(`${skipped} newer point${skipped === 1 ? "" : "s"}`), " had to be skipped", none ? [", and ", strong(`${none} workload${none === 1 ? "" : "s"}`), " have no usable point at all."] : "."]
+        ? [strong(`${skipped} newer point${skipped === 1 ? "" : "s"}`), " had to be skipped", none ? [", and ", strong(`${none} workload${none === 1 ? "" : "s"}`), ` ${none === 1 ? "has" : "have"} no usable point at all.`] : "."]
         : "Every workload's newest point is clean.",
     ], [
       { label: "Points skipped", value: skipped },
@@ -271,7 +374,9 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
           const isDown = down.has(t.target_id);
           const ok = chk?.eligible;
           const td = h("td.c", { class: chosen ? "chosen" : ok ? "ok" : isDown ? "down" : null },
-            chosen ? [toneIcon("good"), " Chosen"] : ok ? icon("good") : icon("neutral"));
+            chosen ? [toneIcon("good"), " Chosen"]
+              : ok ? [icon("good"), h("span.lbl", { text: "Eligible" })]
+                : [icon(isDown ? "critical" : "serious"), h("span.lbl", { text: isDown ? "Offline" : "Rejected" })]);
           td.style.setProperty("--i", String(k++));
           withTooltip(td, `${p.workload_id} on ${t.target_name}`, [
             { label: "Status", value: chosen ? "Chosen" : ok ? "Eligible, not chosen" : isDown ? "Unavailable in this incident" : "Rejected" },
@@ -287,12 +392,12 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
     const topT = top ? tgts.find((t) => t.target_id === top[0]) : null;
     return scene(2, "Where can each workload be restored?", [
       "A target qualifies only if it is online in this incident, of the type the scenario requires, isolated when the attack calls for a clean room, and has enough free capacity.",
-      topT ? [strong(`${top[1]} of ${plans.length}`), ` workloads land on `, strong(topT.target_name), ` (${topT.target_type}${topT.isolated ? ", isolated" : ""}), so they will compete for its slots and bandwidth.`] : "No workload could be placed on a target.",
+      topT ? [strong(`${top[1]} of ${plans.length}`), ` workloads land on `, strong(topT.target_name), ` (${topT.target_type}${topT.isolated && !/isolated/i.test(topT.target_type) ? ", isolated" : ""}), so they will compete for its slots and bandwidth.`] : "No workload could be placed on a target.",
     ], [
       { label: "Placed on a target", value: placed.length, small: `of ${plans.length}` },
       { label: "Targets in play", value: Object.keys(counts).length, small: `of ${tgts.length}` },
     ], [
-      h("div.legend-inline", null, h("span", null, icon("good"), "Eligible"), h("span", null, icon("neutral"), "Rejected (hover for the reason)"), h("span", null, h("i", { style: { background: "var(--ink)", "border-color": "var(--ink)" } }), "Chosen")),
+      h("div.legend-inline", null, h("span", null, icon("good"), "Eligible"), h("span", null, icon("serious"), "Rejected or offline (hover for the reason)"), h("span", null, h("i", { style: { background: "var(--ink)", "border-color": "var(--ink)" } }), "Chosen")),
       h("div.table-wrap", { style: { border: "0" } }, table),
     ]);
   }
@@ -424,7 +529,7 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
       figures([
         { label: "Meet both objectives", value: plans.length - missed, small: `of ${plans.length}` },
         { label: "Blocked outright", value: blocked },
-        { label: "Critical path", value: result.critical_path_minutes, fmt: fmtMinutes },
+        { label: "Restore time along critical path", value: result.critical_path_minutes, fmt: fmtMinutes },
         { label: "Largest RTO overrun", value: wRto && wRto.v.estimate > wRto.v.objective ? wRto.v.estimate / wRto.v.objective : null, fmt: (n) => `${n >= 10 ? fmtInt(n) : fmt1(n)}×` },
       ]),
       verdictDistribution(plans),
@@ -466,11 +571,18 @@ export function walkthrough(result, rep, { ref, navigate, elapsedMs, stored = fa
   }
 
   setPlayButton();
-  go(index, { scroll: false });
+  fitStage();
+  go(index);
   return {
     el,
+    align() { if (index < REPORT) alignToViewport(false); else fitStage(); },
     cleanup() {
       clearTimeout(timer);
+      stopEta();
+      ro?.disconnect();
+      fadeRo?.disconnect();
+      root.classList.remove("sim-slides");
+      window.removeEventListener("resize", onResize);
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("visibilitychange", onVisibility);
       document.querySelector(".print-report")?.remove();

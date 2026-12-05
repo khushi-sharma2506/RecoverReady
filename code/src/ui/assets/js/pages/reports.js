@@ -3,7 +3,7 @@ import { api, items } from "../api.js";
 import { can } from "../state.js";
 import { h, mount, pageHead, card, callout, errorBox, emptyState, dataTable, openDrawer, verdictBadge, badge, toast, tabs, fmtDate, fmtMinutes } from "../dom.js";
 import { renderResults } from "./results.js";
-import { downloadOptions, reportTabs } from "./report-kit.js";
+import { downloadOptions, reportTabs, printReport } from "./report-kit.js";
 import { refreshAuditStatus } from "../main.js";
 
 export const title = "Reports and audit";
@@ -11,18 +11,22 @@ const AUDIT_PAGE = 50;
 
 export async function render(main, { params, ref, signal, navigate }) {
   let tab = params.tab === "audit" ? "audit" : "reports";
-  const body = h("div");
+  const body = h("div.rp-body");
+  const runSlot = h("div.rp-run");
   const viewTabs = tabs([["reports", "Readiness reports"], ["audit", "Audit trail"]], tab, (v) => {
     tab = v;
     history.replaceState(null, "", `#/reports?tab=${v}`);
     draw();
   }, { label: "View" });
+  const pin = h("div.rp-pin", null, viewTabs, runSlot);
 
   mount(main,
     pageHead("Prove & govern", "Reports and audit", "Every run produces a readiness report. Every action, allowed or refused, lands in a tamper-evident audit chain."),
-    h("div.stack", null, viewTabs, body));
+    h("div.stack.reports-page", null, pin, body));
 
   async function draw() {
+    mount(runSlot);
+    runSlot.hidden = true;
     if (tab === "audit") await drawAudit(); else await drawReports();
     body.firstElementChild?.classList.add("tab-panel");
   }
@@ -35,35 +39,45 @@ export async function render(main, { params, ref, signal, navigate }) {
     catch (err) { if (!signal.aborted) mount(body, errorBox(err)); return; }
     if (!sims.length) { mount(body, emptyState("No reports yet", "Run a scenario in the simulator; its report appears here.", "M7 3h7l5 5v13H7z")); return; }
     let selected = sims.find((x) => x.simulation_id === params.sim)?.simulation_id || sims[0].simulation_id;
-    const list = h("div.pick-list", { role: "group", "aria-label": "Simulation runs" });
-    const view = h("div.stack");
-    const drawList = () => mount(list, sims.map((x) => h("button", { type: "button", "aria-pressed": String(x.simulation_id === selected),
-      on: { click: () => { selected = x.simulation_id; history.replaceState(null, "", `#/reports?sim=${encodeURIComponent(selected)}`); drawList(); loadReport(); } } },
-      h("span.nm", null, h("strong", { text: x.scenario_name }), h("span", { text: `${x.simulation_id} · ${fmtDate(x.created_at)}` })), verdictBadge(x.overall_verdict))));
+    const sel = h("select.select.rp-select", { "aria-label": "Simulation run", on: { change: (e) => { selected = e.target.value; history.replaceState(null, "", `#/reports?sim=${encodeURIComponent(selected)}`); loadReport(); } } },
+      sims.map((x) => h("option", { value: x.simulation_id, selected: x.simulation_id === selected, text: `${x.scenario_name} · ${x.simulation_id} · ${fmtDate(x.created_at)} · ${x.overall_verdict}` })));
+    const verdictSlot = h("span.rp-verdict");
+    let curRep = null;
+    const sumHost = h("section.rp-sec", { "aria-label": "Summary" });
+    const readHost = h("section.rp-sec", { "aria-label": "Report sections" });
+    const dlHost = h("section.rp-sec", { "aria-label": "Downloads" });
+    const printBtn = h("button.btn.sm.gold", { type: "button", disabled: true, on: { click: () => curRep && printReport(curRep) } }, "Print / PDF");
+    const allBtn = h("button.btn.sm", { type: "button", on: { click: () => dlHost.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }) } }, "All formats");
+    runSlot.hidden = false;
+    mount(runSlot,
+      h("label.rp-run-pick", null, h("span.small.muted", { text: `Run · ${sims.length} stored, newest first` }), sel),
+      verdictSlot, h("div.rp-actions", null, printBtn, allBtn));
 
     async function loadReport() {
-      view.classList.add("is-refreshing");
+      sumHost.classList.add("is-refreshing");
       try {
         const rep = await api.report(selected, { signal });
+        curRep = rep;
+        printBtn.disabled = false;
         const ms = rep.management_summary || {};
         const breakdown = Object.entries(ms.verdict_breakdown || {});
-        mount(view,
+        mount(verdictSlot, verdictBadge(ms.overall_verdict));
+        mount(sumHost,
           h("div.verdict-banner", { dataset: { tone: { Met: "good", "At risk": "warning", Failed: "serious", Blocked: "critical" }[ms.overall_verdict] || "neutral" } },
             h("div", null, verdictBadge(ms.overall_verdict, { lg: true })),
             h("div", null, h("h2", { text: `${ms.scenario_name} · ${ms.affected_workloads_count} workloads` }),
               h("p", { text: ms.bottleneck_summary || "" }),
               ms.reliability_score ? h("p", { text: `Modeled reliability ${ms.reliability_score.value}/100 · ${ms.reliability_score.band} (readiness index)` }) : null,
-              h("div.row", { style: { "margin-top": "8px" } }, breakdown.map(([v, n]) => h("span.chip", { text: `${v}: ${n}` })), h("span.chip", { text: `Critical path ${fmtMinutes(ms.critical_path_minutes)}` }))),
-            h("div.ids", null, h("div.mono", { text: selected }), h("div", { text: fmtDate(sims.find((x) => x.simulation_id === selected)?.created_at) }))),
-          card("Download or share", "Six formats from the same report. Nothing leaves this machine unless you send it.", downloadOptions(rep)),
-          card("Readiness report", "The full technical report, section by section.",
-            reportTabs(rep, { extra: [["results", "Interactive results", null, () => renderResults(rep.result, { ref, navigate })]] })));
+              h("div.row.vb-chips", null, breakdown.map(([v, n]) => h("span.chip", { text: `${v}: ${n}` })), h("span.chip", { text: `Critical path ${fmtMinutes(ms.critical_path_minutes)}` }))),
+            h("div.ids", null, h("div.mono", { text: selected }), h("div", { text: fmtDate(sims.find((x) => x.simulation_id === selected)?.created_at) }))));
+        mount(readHost, card("Readiness report", "The full technical report, section by section.",
+          reportTabs(rep, { extra: [["results", "Interactive results", null, () => renderResults(rep.result, { ref, navigate })]] })));
+        mount(dlHost, card("Download or share", "Six formats from the same report. Nothing leaves this machine unless you send it.", downloadOptions(rep)));
       } catch (err) {
-        if (!signal.aborted) mount(view, errorBox(err));
-      } finally { view.classList.remove("is-refreshing"); }
+        if (!signal.aborted) mount(sumHost, errorBox(err));
+      } finally { sumHost.classList.remove("is-refreshing"); }
     }
-    mount(body, h("div.split", null, h("div.card", { style: { padding: "12px" } }, h("p.small.muted", { style: { margin: "0 0 8px 4px" }, text: `${sims.length} stored run(s)` }), list), view));
-    drawList();
+    mount(body, h("div.stack.rp-sections", null, sumHost, readHost, dlHost));
     await loadReport();
   }
 
@@ -124,16 +138,19 @@ export async function render(main, { params, ref, signal, navigate }) {
         } catch (err) { toast(err.message, "error"); }
       } } }, "Verify chain now");
     drawTable();
-    mount(body, h("div.stack", null,
+    const chainSec = h("section.rp-sec", { "aria-label": "Chain status" },
       h("div.verdict-banner", { dataset: { tone: v.valid ? "good" : "critical" } },
         h("div", null, badge(v.valid ? "Chain intact" : "Chain broken", v.valid ? "good" : "critical", { lg: true })),
         h("div", null, h("h2", { text: v.valid ? `${v.checked_entries} entries verified end to end` : `Tampering detected at entry #${v.broken_at_seq}` }),
           h("p", { text: v.valid ? "Every hash recomputes and links to the one before it." : v.reason || "" })),
-        h("div.ids", null, h("div", { text: "Head hash" }), h("div.hash", { text: data.head_hash || "—" }), h("div", { style: { "margin-top": "8px" } }, verifyBtn))),
+        h("div.ids", null, h("div", { text: "Head hash" }), h("div.hash", { text: data.head_hash || "—" }), h("div.verify-wrap", null, verifyBtn))));
+    const entriesSec = h("section.rp-sec", { "aria-label": "Audit trail" },
       card("Audit entries", `Newest first · ${data.total} in total. Refusals are recorded as well as approvals.`, tableHost,
         [sel("Action", actions, (x) => { fAction = x; }), sel("Outcome", outcomes, (x) => { fOutcome = x; }),
-          h("input.input", { type: "search", placeholder: "Actor or resource", "aria-label": "Search audit", style: { width: "170px", height: "32px" }, on: { input: (e) => { q = e.target.value; page = 0; drawTable(); } } })])));
+          h("input.input", { type: "search", placeholder: "Actor or resource", "aria-label": "Search audit", style: { width: "170px", height: "32px" }, on: { input: (e) => { q = e.target.value; page = 0; drawTable(); } } })]));
+    mount(body, h("div.stack.rp-sections", null, chainSec, entriesSec));
   }
 
   await draw();
+  return () => {};
 }

@@ -1,7 +1,7 @@
 // Backup trust: which recovery points can be trusted for a scenario, and the rule behind each verdict.
 import { api, items } from "../api.js";
 import { state } from "../state.js";
-import { h, s, mount, pageHead, card, callout, errorBox, dataTable, chartTableToggle, trustBadge, badge, openDrawer, withTooltip, toneIcon, tabs,
+import { h, s, mount, pageHead, card, errorBox, dataTable, chartTableToggle, trustBadge, badge, openDrawer, withTooltip, toneIcon,
   fmtMinutes, fmtInt, fmt1, fmtGB, fmtDate, TONE_COLOR, TRUST_TONE } from "../dom.js";
 import { responsive, TRUST_ORDER, trustStack } from "../charts.js";
 
@@ -85,8 +85,13 @@ export async function render(main, { params, ref, signal }) {
   let ctrl = null;
 
   const listHost = h("div.pick-list", { role: "group", "aria-label": "Workloads" });
-  const detail = h("div.stack");
-  const estateHost = h("div");
+  // Stable section hosts: content is re-mounted into them when the workload or scenario changes.
+  const secOverview = h("section.pts-sec", { "aria-label": "Trust overview" });
+  const secTimeline = h("section.pts-sec", { "aria-label": "Recovery point timeline" });
+  const secPoints = h("section.pts-sec", { "aria-label": "Recovery points" });
+  const secJobs = h("section.pts-sec", { "aria-label": "Failed jobs" });
+  const estateHost = h("section.pts-sec", { "aria-label": "Trust across workloads" });
+  const detail = h("div.stack.pts-sections", null, secOverview, secTimeline, secPoints, secJobs, estateHost);
 
   const scenarioSel = h("select.select", { "aria-label": "Evaluate against scenario", on: { change: (e) => { scenarioId = e.target.value; state.selectedScenario = scenarioId; sync(); load(); loadEstate(); } } },
     ref.scenarios.map((x) => h("option", { value: x.scenario_id, selected: x.scenario_id === scenarioId, text: `${x.scenario_name} (${x.scenario_id})` })));
@@ -99,7 +104,7 @@ export async function render(main, { params, ref, signal }) {
       const ok = w.latest_integrity_status === "VERIFIED" && w.latest_malware_scan_status === "CLEAN";
       return h("button", { type: "button", "aria-pressed": String(w.workload_id === wlId), on: { click: () => { wlId = w.workload_id; sync(); drawList(); load(); } } },
         h("span.nm", null, h("strong", { text: w.workload_id }), h("span", { text: w.workload_name })),
-        h("span", { title: ok ? "Newest point verified and clean" : "Newest point needs attention" }, toneIconSmall(ok ? "good" : "warning")));
+        h("span.wl-state", { title: ok ? "Newest point verified and clean" : "Newest point needs attention", dataset: { tone: ok ? "good" : "warning" } }, toneIconSmall(ok ? "good" : "warning"), h("span", { text: ok ? "Clean" : "Check" })));
     }));
   }
 
@@ -181,44 +186,33 @@ export async function render(main, { params, ref, signal }) {
       { label: "Newest", value: (k) => fmtDate(sorted.find((p) => p.trust_state === k)?.created_time) },
     ], TRUST_ORDER, { caption: "Trust state summary" }));
 
-    mount(detail,
-      h("div.grid.grid-3", null,
-        h("div.card.tile.accent", null, h("div.label", { text: "Newest trusted point" }), h("div.value", { text: newestTrusted ? newestTrusted.recovery_point_id : "None" }),
-          h("div.foot", { text: newestTrusted ? fmtDate(newestTrusted.created_time) : "Nothing passes the trust rules" })),
-        h("div.card.tile", null, h("div.label", { text: scenario ? "Data lost if restored from it" : "Age at newest backup" }), h("div.value.tnum", { text: loss == null ? "—" : fmtMinutes(loss) }),
-          h("div.foot", { class: loss != null && loss > w.rpo_minutes ? "dev-over" : null, text: `RPO objective ${fmtMinutes(w.rpo_minutes)}${loss != null && loss > w.rpo_minutes ? " · exceeded" : ""}` })),
-        h("div.card.tile", null, h("div.label", { text: "Backup job success" }), h("div.value.tnum", null, `${fmt1(jobs.length ? (ok / jobs.length) * 100 : 0)}%`, h("small", { text: `${ok}/${jobs.length}` })),
-          h("div.foot", { text: `Average job ${fmtMinutes(avgDur)} · ${failed.length} failed or warned` }))),
-      card(`Trust mix · ${w.workload_id} ${w.workload_name}`, scenario ? `Evaluated against ${scenario.scenario_name}: points inside the compromise window are untrusted.` : "Standing trust, with no incident applied.",
-        h("div.stack", null, mix, h("div.row", null, TRUST_ORDER.map((k) => h("span.badge", { dataset: { tone: TRUST_TONE[k] } }, toneIcon(TRUST_TONE[k]), `${k} · ${counts[k]}`))))),
-      detailTabs([
-        ["timeline", "Timeline", null, card("Recovery point timeline", scenario ? "Window ends at the incident." : "Window ends at the newest point.", stripView.body, [windowSeg, stripView.toggle])],
-        ["points", "Recovery points", points.length, card("Recovery points", "Newest first. Select a point for its full rule trace.", tableHost, filterSeg)],
-        ["jobs", "Failed jobs", failed.length, card("Failed and warning backup jobs", "Gaps here widen the data-loss window.", failed.length ? dataTable([
-        { label: "Job", value: (j) => h("span.mono", { text: j.job_id }) },
-        { label: "Started", value: (j) => fmtDate(j.start_time) },
-        { label: "Status", value: (j) => badge(j.status, j.status === "FAILED" ? "serious" : "warning") },
-        { label: "Error", value: (j) => j.error_code || "—" },
-        { label: "Target", value: (j) => j.target_id },
-      ], failed.slice(0, 12), { caption: "Failed jobs" }) : h("p.muted", { text: "Every backup job succeeded." }))],
-      ]));
-  }
-
-  /** Timeline, points and failed jobs as tabs, so one workload's detail fits on a screen. */
-  let lastTab = "timeline";
-  function detailTabs(panels) {
-    const host = h("div");
-    const show = (v) => { lastTab = v; mount(host, h("div.tab-panel", null, (panels.find((p) => p[0] === v) || panels[0])[3])); };
-    const start = panels.some((p) => p[0] === lastTab) ? lastTab : panels[0][0];
-    const bar = tabs(panels.map(([v, t, c]) => [v, t, c]), start, show, { label: "Workload detail" });
-    show(start);
-    return h("div.stack", { style: { gap: "14px" } }, bar, host);
+    mount(secOverview,
+      h("div.stack", null,
+        h("div.grid.grid-3", null,
+          h("div.card.tile.accent", null, h("div.label", { text: "Newest trusted point" }), h("div.value", { text: newestTrusted ? newestTrusted.recovery_point_id : "None" }),
+            h("div.foot", { text: newestTrusted ? fmtDate(newestTrusted.created_time) : "Nothing passes the trust rules" })),
+          h("div.card.tile", null, h("div.label", { text: scenario ? "Data lost if restored from it" : "Age at newest backup" }), h("div.value.tnum", { text: loss == null ? "—" : fmtMinutes(loss) }),
+            h("div.foot", { class: loss != null && loss > w.rpo_minutes ? "dev-over" : null, text: `RPO objective ${fmtMinutes(w.rpo_minutes)}${loss != null && loss > w.rpo_minutes ? " · exceeded" : ""}` })),
+          h("div.card.tile", null, h("div.label", { text: "Backup job success" }), h("div.value.tnum", null, `${fmt1(jobs.length ? (ok / jobs.length) * 100 : 0)}%`, h("small", { text: `${ok}/${jobs.length}` })),
+            h("div.foot", { text: `Average job ${fmtMinutes(avgDur)} · ${failed.length} failed or warned` }))),
+        card(`Trust mix · ${w.workload_id} ${w.workload_name}`, scenario ? `Evaluated against ${scenario.scenario_name}: points inside the compromise window are untrusted.` : "Standing trust, with no incident applied.",
+          h("div.stack", null, mix, h("div.row", null, TRUST_ORDER.map((k) => h("span.badge", { dataset: { tone: TRUST_TONE[k] } }, toneIcon(TRUST_TONE[k]), `${k} · ${counts[k]}`)))))));
+    mount(secTimeline, card("Recovery point timeline", scenario ? "Window ends at the incident." : "Window ends at the newest point.", stripView.body, [windowSeg, stripView.toggle]));
+    mount(secPoints, card(`Recovery points · ${points.length}`, "Newest first. Select a point for its full rule trace.", tableHost, filterSeg));
+    mount(secJobs, card(`Failed and warning backup jobs · ${failed.length}`, `Gaps here widen the data-loss window.${failed.length > 12 ? ` Showing the 12 most recent of ${failed.length}.` : ""}`, failed.length ? dataTable([
+      { label: "Job", value: (j) => h("span.mono", { text: j.job_id }) },
+      { label: "Started", value: (j) => fmtDate(j.start_time) },
+      { label: "Status", value: (j) => badge(j.status, j.status === "FAILED" ? "serious" : "warning") },
+      { label: "Error", value: (j) => j.error_code || "—" },
+      { label: "Target", value: (j) => j.target_id },
+    ], failed.slice(0, 12), { caption: "Failed jobs" }) : h("p.muted", { text: "Every backup job succeeded." })));
   }
 
   /** Estate view for a scenario: trust mix of each affected workload (bounded to the scenario's scope). */
   async function loadEstate() {
     const scenario = ref.scenarios.find((x) => x.scenario_id === scenarioId);
-    if (!scenario) { mount(estateHost); return; }
+    if (!scenario) { mount(estateHost); estateHost.hidden = true; return; }
+    estateHost.hidden = false;
     const ids = (scenario.affected_workloads?.length ? scenario.affected_workloads : ref.workloads.map((w) => w.workload_id)).slice(0, 40);
     mount(estateHost, card("Trust across the scenario's workloads", `Recovery points per workload under ${scenario.scenario_name}.`, h("div.loading-line")));
     try {
@@ -238,20 +232,20 @@ export async function render(main, { params, ref, signal }) {
   }
 
   const search = h("input.input", { type: "search", placeholder: "Find workload", "aria-label": "Find workload", on: { input: (e) => { query = e.target.value; drawList(); } } });
+  const pinned = h("div.card.pts-list", null, search, listHost);
   mount(main,
     pageHead("Investigate", "Backup trust", "A backup only counts if it can be trusted. See which recovery points pass the trust rules for an incident, and exactly which rule rejected the rest."),
     h("div.stack", null,
-      h("div.card", null, h("div.grid.grid-2", null,
+      h("div.card.pts-scenario", null,
         h("label.field", null, h("span", { text: "Evaluate against" }), scenarioSel),
-        callout("Trust is decided by rules T1–T12: job success, integrity, malware scan, immutability, expiry and the compromise window.", "info"))),
+        h("p.small.muted", { text: "Rules T1–T12 judge job success, integrity, malware scan, immutability, expiry and the compromise window." })),
       h("div.split", null,
-        h("div.card", { style: { padding: "12px" } }, search, h("div", { style: { height: "8px" } }), listHost),
-        detail),
-      estateHost));
+        pinned,
+        detail)));
   drawList();
   await load();
   loadEstate();
-  return () => ctrl?.abort();
+  return () => { ctrl?.abort(); };
 }
 
 function toneIconSmall(tone) {

@@ -56,20 +56,23 @@ function engineScreen(sc, seed, onBack) {
   const rows = ENGINE_STAGES.map((t) => h("li", { dataset: { state: "todo" } },
     h("span.mk", null, s("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }, s("path", { d: "m3.5 8.5 3 3 6-7" }))),
     h("span", { text: t })));
-  const status = h("p", { text: "Running on the server…" });
+  const status = h("p.run-status", { text: "Running on the server…" });
   const extra = h("div");
+  const bar = h("span.run-bar-fill");
+  const progress = () => bar.style.setProperty("transform", `scaleX(${Math.min(1, Math.max(0, (i - 1) / rows.length))})`);
   const el = h("section.theatre", { "aria-busy": "true" }, h("div.stage", null, h("div.engine", null,
     h("div.scene-copy", null,
       h("p.step-no", { text: "Running the engine" }),
       h("h2", { text: sc.scenario_name }),
       h("p", { text: `Seed ${seed}. The same inputs and seed always give the same answer.` }),
-      status, extra),
+      h("div.run-bar", { "aria-hidden": "true" }, bar), status, extra),
     h("ol", { "aria-label": "Engine stages" }, rows))));
   let i = 0;
   const tick = () => {
     if (i > 0) rows[i - 1].dataset.state = "done";
     if (i < rows.length) rows[i].dataset.state = "active";
     i += 1;
+    progress();
   };
   tick();
   const iv = setInterval(() => { if (i <= rows.length) tick(); }, 150);
@@ -80,6 +83,7 @@ function engineScreen(sc, seed, onBack) {
         const end = () => {
           clearInterval(iv);
           rows.forEach((r) => { r.dataset.state = "done"; });
+          bar.style.setProperty("transform", "scaleX(1)");
           el.removeAttribute("aria-busy");
           status.textContent = `The server ran all ${rows.length} stages in ${elapsed} ms. Opening the walkthrough…`;
           setTimeout(resolve, fast ? 0 : 700);
@@ -113,6 +117,7 @@ export async function render(main, { params, ref, signal, navigate }) {
     pageHead("Plan", "Scenario simulator", "Pick an incident and run it. The engine then shows you what it did, one step at a time, and ends on a readiness report you can download in several formats."),
     host);
 
+  const phase = (p) => { main.dataset.phase = p; };
   const teardown = () => { active?.cleanup(); active = null; engine?.stop(); engine = null; };
   const toTop = () => { if (host.getBoundingClientRect().top < 0) host.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" }); };
   const remember = (sc) => {
@@ -122,6 +127,7 @@ export async function render(main, { params, ref, signal, navigate }) {
 
   /* ---------- 1. setup: pick a scenario, then run ---------- */
   function showSetup() {
+    phase("setup");
     teardown();
     runCtrl?.abort();
     const launch = h("aside.card.launch", { "aria-live": "polite" });
@@ -130,7 +136,7 @@ export async function render(main, { params, ref, signal, navigate }) {
         mount(launch,
           h("p.eyebrow", { text: "Step 2" }),
           h("h2", { text: "Run the simulation" }),
-          h("p.launch-empty", { text: "Pick an incident on the left to see what it does to the estate." }),
+          h("p.launch-empty", { text: "Pick an incident to see its rules and run it. Nothing runs until you press the button." }),
           h("button.btn.primary.lg", { type: "button", disabled: true }, svgPath("M7 4v16l13-8z", "fill"), "Run simulation"));
         return;
       }
@@ -155,7 +161,7 @@ export async function render(main, { params, ref, signal, navigate }) {
         canRun
           ? h("button.btn.primary.lg", { type: "button", on: { click: run } }, svgPath("M7 4v16l13-8z", "fill"), "Run simulation")
           : h("button.btn.dark.lg", { type: "button", on: { click: replayStored } }, svgPath("M7 4v16l13-8z", "fill"), "Replay the latest stored run"),
-        canRun ? h("label.launch-meta", null, h("span", { text: "Seed" }), seedInput, h("span.small.muted", { text: "P50 and P90 come from a seeded Monte Carlo." })) : null,
+        canRun ? h("label.launch-meta", null, h("span", { text: "Seed" }), seedInput, h("span.small.muted.note", { text: "P50 and P90 come from a seeded Monte Carlo." })) : null,
         !canRun ? callout(`${ROLE_LABEL[state.identity.role]} can watch stored runs but not run the engine. Switch role in the top bar to run one.`, "info", "Read-only role.") : null,
         last ? h("div.stack", { style: { gap: "8px", "padding-top": "14px", "border-top": "1px solid var(--hairline)" } },
           h("div.row", { style: { "justify-content": "space-between" } }, h("span.small.muted", null, "Your last run ", h("span.mono", { text: last.simulation_id })), verdictBadge(last.overall_verdict)),
@@ -178,6 +184,7 @@ export async function render(main, { params, ref, signal, navigate }) {
     const ctrl = new AbortController();
     runCtrl = ctrl;
     signal.addEventListener("abort", () => ctrl.abort(), { once: true });
+    phase("run");
     engine = engineScreen(selected, seed, showSetup);
     mount(host, engine.el);
     toTop();
@@ -203,13 +210,14 @@ export async function render(main, { params, ref, signal, navigate }) {
 
   function start(result, rep, opts = {}) {
     teardown();
-    active = walkthrough(result, rep, { ref, navigate, onReplay: true, onNew: showSetup, ...opts });
-    mount(host, h("div.stack", null,
-      h("div.row", { style: { "justify-content": "space-between" } },
-        h("button.btn.sm.ghost", { type: "button", on: { click: showSetup } }, svgPath("M15 6l-6 6 6 6"), "All scenarios"),
-        canRun && selected ? h("button.btn.sm", { type: "button", on: { click: run } }, "Run again") : null),
-      active.el));
-    toTop();
+    phase("walk");
+    const actions = [
+      h("button.btn.sm.ghost", { type: "button", on: { click: showSetup } }, svgPath("M15 6l-6 6 6 6"), "All scenarios"),
+      canRun && selected ? h("button.btn.sm", { type: "button", on: { click: run } }, "Run again") : null,
+    ];
+    active = walkthrough(result, rep, { ref, navigate, onReplay: true, onNew: showSetup, actions, ...opts });
+    mount(host, active.el);
+    active.align();
   }
 
   async function resume(result, startAt) {
@@ -236,5 +244,5 @@ export async function render(main, { params, ref, signal, navigate }) {
   }
 
   showSetup();
-  return () => { runCtrl?.abort(); teardown(); };
+  return () => { runCtrl?.abort(); teardown(); delete main.dataset.phase; };
 }

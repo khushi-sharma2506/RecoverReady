@@ -1,0 +1,37 @@
+# Not validated with `docker compose config` or run on the authoring machine (Docker not installed there);
+# only YAML syntax was parsed. Run: docker compose up --build   -> http://localhost:8080
+services:
+  recoverready:
+    build: .
+    image: recoverready:local
+    ports:
+      - "127.0.0.1:8080:8080"   # loopback only; widen deliberately
+    env_file:
+      - .env.example                # safe defaults, no secrets
+      - path: .env                  # optional local overrides (git-ignored); needs Compose >= 2.24
+        required: false
+    environment:
+      SIMULATION_ONLY: "true"       # guardrail forced on (overrides env_file)
+      APP_PORT: "8080"
+      APP_DATA_DIR: /app/data/data
+      APP_SANDBOX_TMP_DIR: /tmp
+      RECOVERREADY_DB_PATH: /var/lib/recoverready/recoverready.db
+    volumes:
+      - recoverready-db:/var/lib/recoverready
+    read_only: true                 # root fs read-only; writable paths are the volume and tmpfs below
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  recoverready-db:

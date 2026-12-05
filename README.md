@@ -7,7 +7,9 @@ RecoverReady is an enterprise cyber-recovery readiness, simulation, and decision
 - [Solution](#solution)
 - [Architecture](#architecture)
 - [How to run](#how-to-run)
+- [Roles and personas](#roles-and-personas)
 - [Tech stack](#tech-stack)
+- [Known issues and status](#known-issues-and-status)
 - [Security](#security)
 - [Team](#team)
 
@@ -31,7 +33,7 @@ RecoverReady ingests synthetic inventory, backup policies, job histories, recove
 The index uses `round(raw component points × verdict limit / 100)`, with verdict limits of Met 100, At risk 79, Failed 59, and Blocked 20. RPO/RTO points fall as modeled time exceeds 80% of the objective. The simulation score applies the same verdict limit to the tier-weighted average of raw workload points. The API includes each component's observed basis so the number can be checked against the selected recovery point and timing plan.
 - **Isolated Controlled Restore Sandbox:** Enforces four-eyes approval (`requested_by != approved_by`), restores synthetic file and SQLite database payloads inside an isolated temporary clean-room (with Restic CLI support when available), and verifies SHA-256 manifests and DB row integrity.
 - **15-Section Reports & Audit Trail:** Generates downloadable JSON, HTML, and Markdown reports persisted in SQLite alongside a SHA-256 hash-chained audit log.
-- **Interactive Dashboard:** 7 role-aware pages (estate, simulator, what-if lab, backup trust, dependencies, controlled restore, reports and audit). Objective-versus-estimate charts for RPO and RTO with deviations and reasons, a recovery timeline, a dependency graph, and a table view behind every chart. Plain HTML, CSS and ES modules served under a strict Content Security Policy: no build step and no third-party JavaScript.
+- **Interactive Dashboard:** 7 pages (overview, simulate, what-if lab, backup trust, dependencies, controlled restore, reports and audit) with a red Wells Fargo-style header and an **Operator | Approver** persona switch (see "Roles and personas" below). Objective-versus-estimate charts for RPO and RTO with deviations and reasons, a recovery timeline, a dependency graph, and a table view behind every chart. Plain HTML, CSS and ES modules served under a strict Content Security Policy: no build step and no third-party JavaScript.
 
 ## Architecture
 See [artifacts/arch/architecture.svg](artifacts/arch/architecture.svg) and [artifacts/arch/ARCHITECTURE.md](artifacts/arch/ARCHITECTURE.md).
@@ -47,8 +49,9 @@ The FastAPI backend (`code/src/main.py`, `code/src/api/routes.py`) serves both t
 - `code/src/sandbox/` — Isolated synthetic restore sandbox and SHA-256 / DB integrity validation
 - `code/src/reporting/` — Single-workload and 15-section multi-workload report generators (JSON, HTML, Markdown)
 - `code/src/persistence.py` — SQLite persistence for simulations, reports, restores, and audit events
-- `code/src/ui/` — Static dashboard: `index.html`, `assets/css/app.css`, `assets/fonts/` (self-hosted Source Serif, Sans and Code, SIL OFL 1.1), `assets/js/` (router, API client, SVG charts, one module per page; the simulator plays each run back as a ten-step walkthrough ending on the report, downloadable as PDF, HTML, Markdown, JSON or CSV)
+- `code/src/ui/` — Static dashboard: `index.html`, `assets/css/app.css` plus per-page `page-*.css` and `theme-header.css`, `assets/fonts/` (self-hosted Source Serif, Sans and Code, SIL OFL 1.1), `assets/js/` (router, API client, SVG charts, one module per page; the simulator plays each run back as a ten-step walkthrough ending on the report, downloadable as PDF, HTML, Markdown, JSON or CSV)
 - `code/test/` — Offline unit, property, and E2E API test suites
+- `docs/` — `IMPLEMENTATION_STATUS.md`, `FINAL_AUDIT.md`, `SCENARIO_CATALOG.md`, `KNOWN_ISSUES.md`, `GAP_ANALYSIS.md`, `API_FOR_UI.md`; `CHANGELOG_LOCAL.md` (repo root) logs the uncommitted working tree
 - `docs/Data and FAQs/` — Organiser-provided synthetic datasets (`data.zip` / `data/`) and FAQ
 
 ### Synthetic Dataset
@@ -61,34 +64,49 @@ Provided in `docs/Data and FAQs/data.zip`:
 - `recovery_points.csv` (1,499 recovery points with integrity/malware/immutability attributes)
 - `scenarios.json` (5 starter scenarios: `SCN001` Ransomware, `SCN002` Primary DC Failure, `SCN003` Storage Failure, `SCN004` Network Outage, `SCN005` Database Corruption)
 
+On top of these, `code/src/adapters/extended_scenarios.json` adds `SCN006` to `SCN013`, so the API serves **13 scenarios** (`GET /api/v1/scenarios?include_extended=true`; without the flag, and in `/health`, the loader count is 5). See `docs/SCENARIO_CATALOG.md` and `docs/KNOWN_ISSUES.md`.
+
 ## How to run
 
-### Docker (Recommended)
+All three routes serve the UI and the API on port 8080 (`http://localhost:8080`, OpenAPI at `/docs`). Status of each route on the authoring machine (Windows, no Docker): the local Python route was run and tested; the Docker routes were **not verified here**.
+
+### One command (scripts)
 ```bash
+# Windows PowerShell
+.\scripts\run.ps1 [-Port 8080]
+# macOS / Linux / Git Bash
+scripts/run.sh [port]
+```
+Each script creates `.venv`, installs `code/requirements.txt` pinned by `scripts/requirements.lock.txt`, sets `SIMULATION_ONLY=true`, keeps the SQLite file in `.local-tmp/`, and starts uvicorn bound to `127.0.0.1`. The scripts were added in the working tree and have not been run end to end by this documentation pass (not verified here).
+
+### Docker (not verified here)
+```bash
+docker compose up --build            # uses docker-compose.yml: loopback port 8080, read-only root fs, DB volume
+# or, without compose:
 docker build -t recoverready .
 docker run --rm --env-file .env.example -p 8080:8080 recoverready
 # Open http://localhost:8080 (UI) or http://localhost:8080/docs (OpenAPI)
 ```
 
-The example SQLite path is temporary. For retained simulation, restore, and audit records, point `RECOVERREADY_DB_PATH` at a writable mounted volume when deploying the container.
+`.env.example` points `RECOVERREADY_DB_PATH` at `/var/lib/recoverready/recoverready.db`, a volume in the image and in `docker-compose.yml`. A plain `docker run` without `-v` keeps data only until the anonymous volume is removed; mount a named volume to retain simulation, restore and audit records.
 
-### Run Offline Tests inside Docker
+### Run Offline Tests inside Docker (not verified here)
 ```bash
 docker run --rm --network=none recoverready python -m pytest -q -p no:cacheprovider
 ```
 
-### Local Development
+### Local development (manual, no scripts)
 ```bash
 # 1. Backend
 cd code
 pip install -r requirements.txt
-PYTHONPATH=. uvicorn src.main:app --host 0.0.0.0 --port 8080
+PYTHONPATH=. uvicorn src.main:app --host 127.0.0.1 --port 8080     # PowerShell: $env:PYTHONPATH="."
 # The UI is served at http://localhost:8080 straight from code/src/ui (no build step)
 
-# 2. Tests (from the repository root)
-cd ..
-python -m pytest code/test -v
+# 2. Tests (from code/)
+python -m pytest -q
 ```
+Measured on 2026-12-06 with Python 3.12 from `code/`: on the unmodified upstream test files 251 tests were collected and `248 passed, 3 failed`. The three failures are upstream (loader and adapters return 5 scenarios, tests expected 13). The uncommitted working tree later loosened those three assertions and added tests, after which the suite measured `266 passed`; that does not fix the underlying 5-versus-13 mismatch. Details: `docs/KNOWN_ISSUES.md`.
 
 ### Synthetic Exercise Data
 The restore smoke test uses tiny files for fast offline checks. To generate reproducible full-size mixed data on a machine with enough disk space, run from `code/`:
@@ -101,9 +119,10 @@ python -m src.sandbox.generate --profile medium --total-gb 20 --seed 42 --output
 Each output has a SHA-256 manifest, structured account/transaction rows, duplicate and compressible files, a random file, and change-activity markers. Generation refuses to overwrite a nonempty directory. These large exercises are optional and are not run during CI.
 
 ### API Endpoints
-- `GET /health` — Service health & dataset counts
+26 routes under `/api/v1` (`code/src/api/routes.py`) plus `GET /` (UI) and `GET /health` (`code/src/main.py`); see `docs/API_FOR_UI.md` for request/response fields, headers and the restore/approve flow.
+- `GET /health` — Service health & dataset counts (`scenarios` here is the loader's 5, not the 13 the API serves)
 - `GET /api/v1/roles` — Role-to-permission matrix (the server enforces it on every call)
-- `GET /api/v1/workloads`, `/scenarios`, `/targets`, `/dependencies` — Synthetic estate inventory
+- `GET /api/v1/workloads`, `/scenarios` (add `?include_extended=true` for all 13), `/targets`, `/dependencies` — Synthetic estate inventory
 - `GET /api/v1/recovery-points/{workload_id}?scenario_id=...`, `/backup-history/{workload_id}`
 - `POST /api/v1/simulate`, `POST /api/v1/what-if`, `GET /api/v1/simulations`, `GET /api/v1/simulations/{simulation_id}`
 - `POST /api/v1/restore`, `POST /api/v1/restore/{restore_id}/approve`, `GET /api/v1/restores`, `GET /api/v1/restore/{restore_id}`, `GET /api/v1/restore/{restore_id}/validation`
@@ -154,16 +173,36 @@ Synthetic overlays sit next to the organisers' files and never change them. Each
 
 Any dataset in the organisers' 7-file format can be loaded with `RECOVERREADY_DATA_DIR` (folder or zip). A file that can't be used returns `422` with every bad cell named as file, row and column. Errors are always JSON with a `detail` field: `400` for a request that makes no sense, `404` for an unknown ID in the URL, `422` for schema failures or an unusable dataset, and `500` (with a reference, never a traceback) for anything unexpected. The extended scenarios SCN006–013 (see `docs/SCENARIO_CATALOG.md`) are only offered on the organisers' workload inventory.
 
+## Roles and personas
+
+**Backend roles (enforced by the API, `code/src/guardrails/policy.py`):** `Viewer` (read only), `AppOwner` (simulate, what-if, request restore), `BackupEngineer` (the same plus execute restore and verify the audit chain), `RecoveryApprover` (approve or reject restores, verify the audit chain, and also run simulations). `GET /api/v1/roles` returns the live matrix.
+
+**UI personas (header switch):** the UI exposes two, and always sends fixed identities:
+
+| Persona | `X-Role` sent | `X-Actor` sent | What the UI offers |
+|---|---|---|---|
+| Operator | `BackupEngineer` | `operator.one` | simulate, what-if, dependencies, request and execute restores; cannot approve |
+| Approver | `RecoveryApprover` | `approver.one` | decision queue, approve or reject restores raised by someone else; Simulate, What-if and Dependencies are hidden |
+
+The Approver restriction is **UI-level only**: the backend still lets `RecoveryApprover` call `POST /api/v1/simulate` (measured: HTTP 200). The server-side guarantees are the role matrix, four-eyes (`requested_by != approved_by`) and the audit chain. `Viewer` and `AppOwner` are reachable only through direct API calls. See `docs/KNOWN_ISSUES.md`.
+
 ## Tech stack
 - **Frontend:** HTML, CSS and native ES modules; hand-written SVG charts; no framework, bundler or npm dependencies
-- **Backend:** Python 3.12, FastAPI, Pydantic v2, Uvicorn, NetworkX, Pandas
+- **Backend:** Python 3.12, FastAPI, Pydantic v2, Uvicorn, NetworkX (Pandas is no longer a dependency; see `code/requirements.txt`)
 - **Database:** SQLite (`code/src/persistence.py`)
-- **Testing & Tooling:** Pytest, Hypothesis, HTTPX, Ruff, Docker (single Python stage)
+- **Testing & Tooling:** Pytest, Hypothesis, HTTPX; Ruff configured by `ruff.toml` and run in `.github/workflows/ci.yml` (both added in the working tree, not installed from `requirements.txt`); Docker (single Python stage, not verified here)
 
 ## Security
 - **Non-Production Only:** `SIMULATION_ONLY=true` is enforced across adapters, engine, API routes, and sandbox restores. Secrets/config come from environment variables (see `.env.example`); no production endpoints exist.
 - **Guardrails:** 4-role permission checks (`Viewer`, `AppOwner`, `BackupEngineer`, `RecoveryApprover`), four-eyes approval for controlled restores, idempotency keys, `RR-SYNTHETIC` payload watermarking, endpoint host allowlisting, and a SHA-256 hash-chained audit trail. The default `RECOVERREADY_AUTH_MODE=demo` uses self-selected identities for the synthetic UI. For actor-bound API access set `RECOVERREADY_AUTH_MODE=token` and provide `RECOVERREADY_ACTOR_TOKENS_JSON` as a secret environment value mapping each actor to a role and random token; clients send `Authorization: Bearer <token>`. Token mode does not turn this prototype into a production identity system.
-- **Limitations:** Transfer and restore timings are modeled estimates (`P50`/`P90` ranges via Monte Carlo), not measured production timings; `MockBackupPlatformAdapter`, `MockCmdbAdapter`, and `MockTicketingAdapter` simulate external enterprise integrations; Restic CLI runs only when the `restic` binary is present on `PATH`, otherwise falling back to the isolated Python synthetic sandbox.
+- **Limitations:** No real backup product, MinIO/S3 or PostgreSQL is integrated or was verified; the demo auth is self-asserted; read endpoints are not role-gated (see `docs/KNOWN_ISSUES.md`). Transfer and restore timings are modeled estimates (`P50`/`P90` ranges via Monte Carlo), not measured production timings; `MockBackupPlatformAdapter`, `MockCmdbAdapter`, and `MockTicketingAdapter` simulate external enterprise integrations; Restic CLI runs only when the `restic` binary is present on `PATH`, otherwise falling back to the isolated Python synthetic sandbox.
+
+## Known issues and status
+
+- `docs/KNOWN_ISSUES.md`: the 3 upstream test failures and their root cause (loader and adapters return 5 scenarios, tests expected 13), the one-line `simulate.py` import fix the team must push, the UI-only Approver restriction, and what was not verified (Docker, restic, MinIO, PostgreSQL).
+- `docs/GAP_ANALYSIS.md`: requirement-by-requirement status against the official UC02 problem statement (what is Done, Partial, Missing, and which items are manual: demo video, deck, screenshots).
+- `docs/API_FOR_UI.md`: endpoints, headers and flows as the UI uses them.
+- `CHANGELOG_LOCAL.md`: everything in the uncommitted working tree compared with git HEAD.
 
 ## Team
 - [khushi-sharma2506](https://github.com/khushi-sharma2506): Backend API & Pydantic Shared Contract

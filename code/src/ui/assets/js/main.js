@@ -1,7 +1,7 @@
 // App shell: hash router, identity, live API / audit-chain status, tab bar and drawer wiring.
 import { api, items } from "./api.js";
-import { state, setIdentity, onChange, ROLE_LABEL } from "./state.js";
-import { $, $$, h, mount, toast, closeDrawer, hideTooltip, errorBox, loadingCard, debounce } from "./dom.js";
+import { state, setPersona, onChange, PERSONAS, currentPersona, isApprover } from "./state.js";
+import { $, $$, h, mount, toast, closeDrawer, hideTooltip, errorBox, loadingCard, debounce, reducedMotion } from "./dom.js";
 
 const PAGES = {
   overview: () => import("./pages/overview.js"),
@@ -43,8 +43,17 @@ export function navigate(name, params = {}) {
   location.hash = `#/${name}${q ? `?${q}` : ""}`;
 }
 
+/** Routes an Approver does not use; they are hidden from the nav and redirected to Overview. */
+const APPROVER_BLOCKED = new Set(["simulate", "what-if", "dependencies"]);
+const ROUTE_TITLE = { simulate: "Simulate", "what-if": "What-if lab", dependencies: "Dependencies" };
+
 async function route() {
   const { name, params } = parseHash();
+  if (isApprover() && APPROVER_BLOCKED.has(name)) {
+    toast(`${ROUTE_TITLE[name]} is not part of the Approver persona. Showing Approvals instead. Switch to Operator to use it.`);
+    location.replace("#/overview");
+    return; // the hashchange this triggers renders Overview
+  }
   if (typeof current.cleanup === "function") { try { current.cleanup(); } catch (e) { console.error(e); } }
   current.ctrl?.abort();
   const ctrl = new AbortController();
@@ -56,16 +65,20 @@ async function route() {
     if (a.dataset.route === name) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
+  applyPersonaChrome();
   placeTabInk(true);
   const main = $("#main");
   const samePage = main.dataset.page === name;
   main.dataset.page = name;
+  if (!samePage) window.scrollTo({ top: 0 });
+  stopReveal();
   mount(main, loadingCard(4));
   try {
     const [mod, ref] = await Promise.all([PAGES[name](), loadRef()]);
     if (ctrl.signal.aborted) return;
     mount(main);
     if (!samePage) enterAnimation(main);
+    startReveal(main);
     current.cleanup = await mod.render(main, { params, ref, signal: ctrl.signal, navigate, reloadRef: () => loadRef(true) });
     document.title = `${mod.title || "RecoverReady"} · RecoverReady`;
   } catch (err) {
@@ -90,30 +103,125 @@ function placeTabInk(scrollIntoView = false) {
   }
 }
 
-/** New page: header and blocks rise in turn. The class is dropped afterwards so re-renders inside the page stay still. */
+/** New page: the whole page fades in. The class is dropped afterwards so re-renders inside the page stay still. */
 let enterTimer = null;
 function enterAnimation(main) {
-  main.classList.toggle("entering", false);
+  main.classList.remove("page-in");
   void main.offsetWidth; // restart the animation
-  main.classList.toggle("entering", true);
+  main.classList.add("page-in");
   clearTimeout(enterTimer);
-  enterTimer = setTimeout(() => main.classList.toggle("entering", false), 1400);
+  enterTimer = setTimeout(() => main.classList.remove("page-in"), 600);
+}
+
+/* ---------- scroll reveal: blocks fade and rise in as they come into view ----------
+   Content is visible by default. A block is only hidden by this code, in the same task in which it
+   is added to the page, and it is always shown again (observer, timer, or on any error). Opacity and
+   transform only, no layout shift. Skipped entirely under prefers-reduced-motion. */
+const REVEAL_SEL = ".card, .tile, .section-title, .page-head, .verdict-banner, .theatre, .callout, .empty, .chart, .table-wrap";
+let revealStop = null;
+
+function stopReveal() {
+  if (revealStop) { revealStop(); revealStop = null; }
+}
+
+function startReveal(main) {
+  stopReveal();
+  if (reducedMotion() || !("IntersectionObserver" in window) || !("MutationObserver" in window)) return;
+  const born = performance.now();
+  const seen = new WeakSet();
+  const hidden = new Set();
+  const timers = new Set();
+  let order = 0;
+
+  const unhide = (el) => {
+    hidden.delete(el);
+    el.classList.remove("rv", "rv-in");
+    el.style.removeProperty("--rv-d");
+  };
+  const show = (el, delay) => {
+    if (!hidden.has(el)) return;
+    el.style.setProperty("--rv-d", `${delay}ms`);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!hidden.has(el)) return;
+      el.classList.add("rv-in");
+      const t = setTimeout(() => { timers.delete(t); unhide(el); }, 640 + delay + 120);
+      timers.add(t);
+    }));
+  };
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) { io.unobserve(e.target); show(e.target, 0); }
+    }
+  }, { rootMargin: "0px 0px -6% 0px", threshold: 0.04 });
+
+  const scan = () => {
+    try {
+      const settling = performance.now() - born < 1400; // the first paint of the page staggers; later updates never blink
+      const fresh = [];
+      for (const el of main.querySelectorAll(REVEAL_SEL)) {
+        if (seen.has(el)) continue;
+        seen.add(el);
+        if (el.parentElement && el.parentElement.closest(REVEAL_SEL) && main.contains(el.parentElement.closest(REVEAL_SEL))) continue; // outermost block only
+        fresh.push(el);
+      }
+      const vh = window.innerHeight;
+      for (const el of fresh) {
+        const r = el.getBoundingClientRect();
+        const below = r.top >= vh * 0.94;
+        if (!below && !settling) continue;
+        el.classList.add("rv");
+        hidden.add(el);
+        if (below) io.observe(el);
+        else show(el, Math.min(order++ * 70, 420));
+      }
+    } catch (err) {
+      console.error(err);
+      for (const el of [...hidden]) unhide(el);
+    }
+  };
+  const mo = new MutationObserver(scan);
+  mo.observe(main, { childList: true, subtree: true });
+  scan();
+  revealStop = () => {
+    mo.disconnect(); io.disconnect();
+    timers.forEach(clearTimeout); timers.clear();
+    for (const el of [...hidden]) unhide(el);
+  };
+}
+
+/* ---------- top bar gains a soft shadow once the page has scrolled ---------- */
+function watchScroll() {
+  const bar = $(".appbar");
+  const update = () => bar.classList.toggle("scrolled", window.scrollY > 4);
+  window.addEventListener("scroll", update, { passive: true });
+  update();
+  // Publish the real sticky header height (masthead + tabs + role banner) so scroll-padding and sticky offsets stay correct.
+  const root = document.documentElement;
+  const measure = () => root.style.setProperty("--appbar-h", `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+  measure();
+  if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(bar);
+  window.addEventListener("resize", measure);
 }
 
 /* ---------- live status ---------- */
-function setPill(el, stateName, text) {
+/** The pill shows `text` always and `long` (a secondary detail) only where there is room; the title carries both. */
+function setPill(el, stateName, text, long) {
   el.dataset.state = stateName;
-  $(".label", el).textContent = text;
+  const label = $(".label", el);
+  label.textContent = text;
+  if (long) label.append(h("span.long", { text: long }));
 }
 
 async function pollHealth() {
   const pill = $("#api-status");
   try {
     const hres = await api.health({ timeout: 6000 });
-    setPill(pill, hres.status === "ok" ? "ok" : "down", hres.status === "ok" ? `API live · ${hres.workloads} workloads` : "API degraded");
-    pill.title = `Simulation only: ${hres.simulation_only ? "yes" : "no"} · watermark ${hres.watermark}`;
+    const ok = hres.status === "ok";
+    setPill(pill, ok ? "ok" : "down", ok ? "API live" : "API degraded", ok ? `· ${hres.workloads} workloads` : "");
+    pill.title = `${ok ? `API live · ${hres.workloads} workloads · ` : "API degraded · "}Simulation only: ${hres.simulation_only ? "yes" : "no"} · watermark ${hres.watermark}`;
   } catch {
     setPill(pill, "down", "API unreachable");
+    pill.title = "The API did not answer. Check that the server is running.";
   }
 }
 
@@ -121,8 +229,9 @@ async function pollAudit() {
   const pill = $("#audit-status");
   try {
     const v = await api.auditVerify({ timeout: 8000 });
-    setPill(pill, v.valid ? "ok" : "broken", v.valid ? `Audit chain intact · ${v.checked_entries}` : `Audit chain broken at #${v.broken_at_seq}`);
-    pill.title = v.valid ? `Head hash ${String(v.head_hash || "").slice(0, 16)}…` : v.reason || "Verification failed";
+    const n = v.checked_entries;
+    setPill(pill, v.valid ? "ok" : "broken", v.valid ? "Audit chain intact" : `Audit chain broken at #${v.broken_at_seq}`, v.valid ? `· ${n} ${n === 1 ? "entry" : "entries"}` : "");
+    pill.title = v.valid ? `${n} audit ${n === 1 ? "entry" : "entries"} verified · head hash ${String(v.head_hash || "").slice(0, 16)}…` : v.reason || "Verification failed";
   } catch {
     setPill(pill, "checking", "Audit status unknown");
   }
@@ -140,23 +249,61 @@ function startPolling() {
   start();
 }
 
-/* ---------- identity ---------- */
-function wireIdentity() {
-  const actor = $("#actor-input");
-  const role = $("#role-select");
-  actor.value = state.identity.actor;
-  role.value = state.identity.role;
-  actor.addEventListener("input", debounce(() => setIdentity({ actor: actor.value }), 400));
-  actor.addEventListener("blur", () => { actor.value = state.identity.actor; });
-  role.addEventListener("change", () => {
-    setIdentity({ role: role.value });
-    toast(`Now acting as ${ROLE_LABEL[state.identity.role]}. Actions are re-checked by the server on every call.`);
-  });
-  // Re-render the current page so role-gated controls update (not on every keystroke of the name).
-  let lastRole = state.identity.role;
+/* ---------- persona: header switch, role banner, nav gating ---------- */
+const OTHER = { operator: "approver", approver: "operator" };
+
+/** Syncs every persona-dependent piece of chrome with state.persona. Cheap and idempotent. */
+function applyPersonaChrome() {
+  const p = currentPersona();
+  for (const btn of $$("#persona-seg .seg-btn")) {
+    const on = btn.dataset.persona === state.persona;
+    btn.setAttribute("aria-pressed", String(on));
+    btn.classList.toggle("on", on);
+  }
+  document.body.dataset.persona = p.key;
+  for (const a of $$("#tabbar [data-hide-for]")) a.hidden = a.dataset.hideFor === p.key;
+  const first = $("#tabbar a[data-route='overview'] .tab-label");
+  if (first) first.textContent = p.key === "approver" ? "Approvals" : "Overview";
+  const banner = $("#role-banner");
+  banner.dataset.persona = p.key;
+  const other = PERSONAS[OTHER[p.key]];
+  $("#role-banner-chip").textContent = `${p.label} · ${p.actor}`;
+  $("#role-banner-text").textContent = p.banner.replace(/^You are acting as w+: /, "");
+  const sw = $("#role-banner-switch");
+  sw.textContent = `Switch to ${other.label}`;
+  sw.setAttribute("aria-label", `Switch persona to ${other.label}`);
+}
+
+function wirePersona() {
+  for (const btn of $$("#persona-seg .seg-btn")) {
+    btn.addEventListener("click", () => switchTo(btn.dataset.persona));
+  }
+  $("#role-banner-switch").addEventListener("click", () => switchTo(OTHER[state.persona]));
+  // Keep the header chip, banner and tabs right even before the first route() finishes; re-render the page on switch.
   onChange((kind) => {
-    if (kind === "identity" && state.identity.role !== lastRole) { lastRole = state.identity.role; route(); }
+    if (kind !== "persona") return;
+    applyPersonaChrome();
+    requestAnimationFrame(() => placeTabInk(true));
+    if (isApprover() && APPROVER_BLOCKED.has(parseHash().name)) { location.hash = "#/overview"; return; }
+    route();
   });
+  // Friendly 403 toast (api.js raises the event once per refused call; identical messages within 2s collapse).
+  let lastMsg = "", lastAt = 0;
+  window.addEventListener("rr:forbidden", (e) => {
+    const msg = e.detail?.message || "Not permitted.";
+    const now = Date.now();
+    if (msg === lastMsg && now - lastAt < 2000) return;
+    lastMsg = msg; lastAt = now;
+    toast(msg, "error", 6000);
+  });
+  applyPersonaChrome();
+}
+
+function switchTo(key) {
+  if (key === state.persona) return;
+  setPersona(key);
+  toast(`Now acting as ${currentPersona().label} (${currentPersona().actor}). The server re-checks every action.`);
+  $(`#persona-seg [data-persona='${key}']`)?.focus({ preventScroll: true });
 }
 
 /* ---------- boot ---------- */
@@ -171,7 +318,8 @@ function boot() {
   const ready = document.fonts?.ready || Promise.resolve();
   ready.then(() => { placeTabInk(true); requestAnimationFrame(() => $(".tab-ink").classList.toggle("no-anim", false)); });
   window.addEventListener("hashchange", route);
-  wireIdentity();
+  watchScroll();
+  wirePersona();
   startPolling();
   route();
 }

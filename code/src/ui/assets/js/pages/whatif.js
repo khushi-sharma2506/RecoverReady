@@ -1,7 +1,7 @@
 // What-if lab: move a lever, the engine re-runs, and the comparison shows what changed and why.
 import { api } from "../api.js";
 import { state, can, setResult, ROLE_LABEL } from "../state.js";
-import { h, mount, pageHead, card, callout, errorBox, emptyState, dataTable, chartTableToggle, verdictBadge, fmtMinutes, fmtInt, debounce } from "../dom.js";
+import { h, mount, pageHead, card, callout, errorBox, emptyState, dataTable, chartTableToggle, verdictBadge, toneIcon, countUp, stagger, fmtMinutes, fmtInt, debounce } from "../dom.js";
 import { whatIfDumbbell } from "../charts.js";
 import { renderResults, openPlanDrawer } from "./results.js";
 
@@ -12,6 +12,7 @@ const POLICIES = [
   { id: "rto_first", label: "Tightest RTO first", hint: "Shortest recovery objective goes first." },
   { id: "size_first", label: "Smallest first", hint: "Small restores clear the queue early." },
   { id: "fair_share", label: "Fair share", hint: "Tier first, but every waiting tier keeps a stream per target (A23)." },
+  { id: "business_impact", label: "Business impact", hint: "Order by business priority (revenue, regulatory and customer impact)." },
 ];
 
 export async function render(main, { params, ref, signal, navigate }) {
@@ -52,9 +53,26 @@ export async function render(main, { params, ref, signal, navigate }) {
     return b;
   }
 
-  const status = h("div", { "aria-live": "polite" });
-  const out = h("div");
+  const status = h("div.wi-status", { "aria-live": "polite" });
+  const secBefore = h("div.wi-sec");
+  const secDeltas = h("div.wi-sec");
+  const secWhy = h("div.wi-sec");
+  const out = h("div.wi-out.stack", null, secBefore, secDeltas, secWhy);
   const leversHost = h("div");
+
+  /** How many levers currently differ from the scenario as shipped (policy counts only when not the default). */
+  function activeCount() {
+    const ignore = new Set(["scenario_id", "baseline_simulation_id", "scheduling_policy"]);
+    return Object.keys(body()).filter((k) => !ignore.has(k)).length + (lever.policy !== "tier_weighted" ? 1 : 0);
+  }
+  const changedChip = h("span.wi-chip", { "aria-live": "polite" });
+  const resetBtn = h("button.btn.sm", { type: "button", disabled: true, on: { click: () => { resetLevers(); drawLevers(); run(); } } }, "Reset levers");
+  function refreshChanged() {
+    const n = activeCount();
+    changedChip.textContent = n ? `${n} lever${n === 1 ? "" : "s"} changed` : "No levers changed";
+    changedChip.classList.toggle("is-on", n > 0);
+    resetBtn.disabled = !allowed || n === 0;
+  }
 
   async function run() {
     if (!allowed) return;
@@ -79,7 +97,8 @@ export async function render(main, { params, ref, signal, navigate }) {
       if (ctrl === mine) out.classList.remove("is-refreshing");
     }
   }
-  const rerun = debounce(run, 350);
+  const rerunSoon = debounce(run, 350);
+  const rerun = () => { refreshChanged(); rerunSoon(); };
 
   function drawComparison(res) {
     const cmp = res.comparison || {};
@@ -102,27 +121,50 @@ export async function render(main, { params, ref, signal, navigate }) {
       { label: "Target", value: (d) => (d.baseline_target_id === d.modified_target_id ? d.modified_target_id || "—" : `${d.baseline_target_id || "—"} → ${d.modified_target_id || "—"}`) },
     ], deltas, { onRowClick: select, caption: "What-if workload changes" }));
 
-    mount(out, h("div.stack", null,
-      h("div.verdict-banner", { dataset: { tone: improved && !degraded ? "good" : degraded ? "serious" : "neutral" } },
-        h("div.row", null, verdictBadge(cmp.baseline_verdict, { lg: true }), h("span", { text: "→" }), verdictBadge(cmp.modified_verdict, { lg: true })),
-        h("div", null, h("h2", { text: `${improved} improved · ${degraded} worse · ${cmp.status_changes?.length || 0} verdict change(s)` }), h("p", { text: cmp.summary || "" }),
-          cmp.reliability_score_delta != null ? h("p", { text: `Modeled reliability: ${cmp.baseline_reliability_score}/100 → ${cmp.modified_reliability_score}/100 (${cmp.reliability_score_delta >= 0 ? "+" : ""}${cmp.reliability_score_delta}). Readiness index, not a probability.` }) : null),
+    const verdictChanges = cmp.status_changes?.length || 0;
+    const unchanged = !improved && !degraded && !verdictChanges;
+    const stat = (n, label, tone) => h("div.wi-stat", { dataset: { tone } },
+      h("div.wi-stat-num", null, countUp(h("span", { "aria-hidden": "true" }), n), h("span.sr-only", { text: String(n) })),
+      h("div.wi-stat-label", null, toneIcon(tone), label));
+    const stats = stagger([
+      stat(improved, "improved", improved ? "good" : "neutral"),
+      stat(degraded, "worse", degraded ? "serious" : "neutral"),
+      stat(verdictChanges, verdictChanges === 1 ? "verdict change" : "verdict changes", verdictChanges ? "warning" : "neutral"),
+    ]);
+    const sameBottleneck = (cmp.bottleneck_before || "") === (cmp.bottleneck_after || "");
+    const samePath = (cmp.critical_path_before || []).join() === (cmp.critical_path_after || []).join();
+    const path = (a) => (a || []).join(" → ") || "—";
+
+    mount(secBefore,
+      h("div.verdict-banner.wi-banner", { dataset: { tone: improved && !degraded ? "good" : degraded ? "serious" : "neutral" } },
+        h("div.row", null, verdictBadge(cmp.baseline_verdict, { lg: true }), h("span", { text: "→", "aria-label": "becomes" }), verdictBadge(cmp.modified_verdict, { lg: true })),
+        h("div", null,
+          h("h2", { text: unchanged ? "No workload changed" : "What your changes did" }),
+          h("p", { text: unchanged ? (activeCount() ? "Your levers did not change any workload's RTO, RPO or verdict." : "Turn on a lever above to compare against the baseline.") : (cmp.summary || "") }),
+          cmp.reliability_score_delta != null ? h("p", { text: `Modeled reliability: ${cmp.baseline_reliability_score}/100 → ${cmp.modified_reliability_score}/100 (${cmp.reliability_score_delta >= 0 ? "+" : ""}${cmp.reliability_score_delta}). Readiness index, not a probability.` }) : null,
+          h("div.wi-stats", null, stats)),
         h("div.ids", null, h("div.mono", { text: res.simulation_id }), h("div", { text: `baseline ${cmp.baseline_simulation_id}` }),
           h("div.row", { style: { "margin-top": "8px", "justify-content": "flex-end" } },
-            h("button.btn.sm.gold", { type: "button", on: { click: () => navigate("reports", { sim: res.simulation_id }) } }, "Open report")))),
+            h("button.btn.sm.gold", { type: "button", on: { click: () => navigate("reports", { sim: res.simulation_id }) } }, "Open report")))));
+    mount(secDeltas,
+      card("RTO before and after", "Hollow dot = baseline, filled dot = with your changes. Select a workload for its full explanation.", view.body, view.toggle));
+    mount(secWhy, h("div.stack", null,
       h("div.grid.grid-2", null,
-        card("Bottleneck", null, h("dl.kv", null,
-          h("dt", { text: "Before" }), h("dd", { text: cmp.bottleneck_before || "—" }),
-          h("dt", { text: "After" }), h("dd", { text: cmp.bottleneck_after || "—" }))),
+        card("Bottleneck", sameBottleneck ? "Unchanged by your levers." : null, sameBottleneck
+          ? h("p.wi-plain", { text: cmp.bottleneck_after || "—" })
+          : h("dl.kv", null,
+            h("dt", { text: "Before" }), h("dd", { text: cmp.bottleneck_before || "—" }),
+            h("dt", { text: "After" }), h("dd", { text: cmp.bottleneck_after || "—" }))),
         card("Plan changes", null, h("dl.kv", null,
-          h("dt", { text: "Critical path before" }), h("dd", { text: (cmp.critical_path_before || []).join(" → ") || "—" }),
-          h("dt", { text: "Critical path after" }), h("dd", { text: (cmp.critical_path_after || []).join(" → ") || "—" }),
+          samePath
+            ? [h("dt", { text: "Critical path" }), h("dd", { text: `${path(cmp.critical_path_after)} (unchanged)` })]
+            : [h("dt", { text: "Critical path before" }), h("dd", { text: path(cmp.critical_path_before) }),
+              h("dt", { text: "Critical path after" }), h("dd", { text: path(cmp.critical_path_after) })],
           h("dt", { text: "Verdict changes" }), h("dd", { text: cmp.status_changes?.join("; ") || "None" }),
           h("dt", { text: "Targets now eligible" }), h("dd", { text: cmp.newly_eligible_targets?.join(", ") || "None" }),
           h("dt", { text: "Targets now ineligible" }), h("dd", { text: cmp.newly_ineligible_targets?.join(", ") || "None" })))),
-      card("RTO before and after", "Hollow dot = baseline, filled dot = with your changes. Select a workload for its full explanation.", view.body, view.toggle),
       h("p.section-title", { text: "Modified run in detail" }),
-      renderResults(res, { ref, navigate, compact: true })));
+      h("div.wi-detail", null, renderResults(res, { ref, compact: true }))));
   }
 
   /* ---------- levers ---------- */
@@ -136,16 +178,22 @@ export async function render(main, { params, ref, signal, navigate }) {
     const enabled = h("input", { type: "checkbox", checked: get() != null, disabled: !allowed });
     const output = h("output", { text: get() != null ? fmt(get()) : "Off" });
     const range = h("input", { type: "range", min, max, step, value: get() ?? min, disabled: !allowed || get() == null, "aria-label": titleText });
+    const box = h("div.lever.wi-lever", { class: get() != null ? "is-on" : "" });
+    const paint = () => range.style.setProperty("--pct", `${((Number(range.value) - min) / (max - min)) * 100}%`);
+    paint();
     enabled.addEventListener("change", () => {
       range.disabled = !enabled.checked;
+      box.classList.toggle("is-on", enabled.checked);
       if (enabled.checked && initial) range.value = String(Math.min(max, Math.max(min, initial())));
+      paint();
       set(enabled.checked ? Number(range.value) : null);
       output.textContent = enabled.checked ? fmt(Number(range.value)) : "Off";
       rerun();
     });
-    range.addEventListener("input", () => { output.textContent = fmt(Number(range.value)); });
+    range.addEventListener("input", () => { paint(); output.textContent = fmt(Number(range.value)); });
     range.addEventListener("change", () => { set(Number(range.value)); rerun(); });
-    return h("div.lever", null, h("label.check", null, enabled, h("h3", { text: titleText })), h("p", { text: hint }), h("div.range-row", null, range, output));
+    box.append(h("label.check", null, enabled, h("h3", { text: titleText })), h("p", { text: hint }), h("div.range-row", null, range, output));
+    return box;
   }
 
   function drawLevers() {
@@ -182,42 +230,51 @@ export async function render(main, { params, ref, signal, navigate }) {
     const cycles = (lastModified?.circular_dependencies || []).map((c) => new Set(c));
     const cycleEdges = ref.dependencies.filter((d) => cycles.some((c) => c.has(d.workload_id) && c.has(d.depends_on_workload_id)));
 
-    mount(leversHost, h("div.stack", null,
-      h("div.grid.grid-2", null,
-        h("label.field", null, h("span", { text: "Scenario" }), scenarioSel),
-        h("div.field", null, h("span", { text: "Recovery order" }), policySeg)),
+    const group = (title, sub, ...kids) => h("section.wi-group", null,
+      h("div.wi-group-head", null, h("h3", { text: title }), sub ? h("p", { text: sub }) : null), ...kids);
+
+    mount(leversHost, h("div.wi-levers", null,
+      group("Start from", "Pick the incident and the order in which workloads recover.",
+        h("div.grid.grid-2", null,
+          h("label.field", null, h("span", { text: "Scenario" }), scenarioSel),
+          h("div.field", null, h("span", { text: "Recovery order" }), policySeg))),
+      group("Capacity", "Switch a lever on, then drag. The engine re-runs when you release.",
       h("div.grid.grid-3", null,
         sliderLever("Bandwidth", "Override link speed (Mbps) for the chosen targets.", { min: 100, max: 10000, step: 100, fmt: (v) => `${fmtInt(v)} Mbps`, get: () => lever.bandwidth, set: (v) => { lever.bandwidth = v; }, initial: () => currentOf("bandwidth_mbps") }),
-        sliderLever("Parallel recoveries", "Recovery slots per target.", { min: 1, max: 12, step: 1, fmt: (v) => `${v} slot(s)`, get: () => lever.concurrency, set: (v) => { lever.concurrency = v; }, initial: () => currentOf("concurrent_recoveries") }),
+        sliderLever("Parallel recoveries", "Recovery slots per target.", { min: 1, max: 12, step: 1, fmt: (v) => `${v} slot${v === 1 ? "" : "s"}`, get: () => lever.concurrency, set: (v) => { lever.concurrency = v; }, initial: () => currentOf("concurrent_recoveries") }),
         sliderLever("Clean-room capacity", "Free space on every isolated target (TB).", { min: 0, max: 50, step: 0.5, fmt: (v) => `${v} TB`, get: () => lever.cleanRoomTb, set: (v) => { lever.cleanRoomTb = v; }, initial: () => Math.max(0, ...ref.targets.filter((t) => t.isolated).map((t) => t.available_tb || 0)) })),
-      h("label.field", null, h("span", null, "Bandwidth and slot changes apply to ", h("span.hint", { text: "(choose one target or all)" })), targetSel),
-      h("div.grid.grid-2", null,
-        h("div.lever", null, h("h3", { text: "Targets out of service" }), checks(ref.targets.map((t) => ({ id: t.target_id, label: `${t.target_id} · ${t.target_type}` })), lever.unavailableTargets, "targets", toggleIn(lever.unavailableTargets))),
-        h("div.lever", null, h("h3", { text: "Regions out of service" }), checks(regions.map((r) => ({ id: r, label: r })), lever.unavailableRegions, "regions", toggleIn(lever.unavailableRegions)))),
-      h("div.grid.grid-3", null,
-        h("label.field", null, h("span", { text: "Clean-room rule" }), cleanSel),
-        numInput("RPO objective for all (min)", () => lever.rpoOverride, (v) => { lever.rpoOverride = v; }),
-        numInput("RTO objective for all (min)", () => lever.rtoOverride, (v) => { lever.rtoOverride = v; })),
-      h("div.lever", null, h("h3", { text: "Recover these first" }), h("p", { text: "Moves the chosen workloads to the front of their wave. Prerequisites still come first." }),
+      h("label.field.wi-inline", null, h("span", null, "Bandwidth and slot changes apply to ", h("span.hint", { text: "(one target, or all)" })), targetSel)),
+      group("Availability", "Take recovery targets or whole regions out of service.",
+        h("div.grid.grid-2", null,
+          h("div.lever", null, h("h4", { text: "Targets out of service" }), checks(ref.targets.map((t) => ({ id: t.target_id, label: `${t.target_id} · ${t.target_type}` })), lever.unavailableTargets, "targets", toggleIn(lever.unavailableTargets))),
+          h("div.lever", null, h("h4", { text: "Regions out of service" }), checks(regions.map((r) => ({ id: r, label: r })), lever.unavailableRegions, "regions", toggleIn(lever.unavailableRegions))))),
+      group("Rules and objectives", "Change the clean-room rule or set one objective for every workload.",
+        h("div.grid.grid-3", null,
+          h("label.field", null, h("span", { text: "Clean-room rule" }), cleanSel),
+          numInput("RPO objective for all (min)", () => lever.rpoOverride, (v) => { lever.rpoOverride = v; }),
+          numInput("RTO objective for all (min)", () => lever.rtoOverride, (v) => { lever.rtoOverride = v; }))),
+      group("Recover these first", "Moves the chosen workloads to the front of their wave. Prerequisites still come first.",
         checks(affected.map((w) => ({ id: w.workload_id, label: `${w.workload_id} · ${w.workload_name}` })), lever.prioritise, "priority", (id, on) => (on ? lever.prioritise.add(id) : lever.prioritise.delete(id)))),
-      cycleEdges.length ? h("label.field", { dataset: { cycle: "1" } }, h("span", { text: "Break a circular dependency" }),
-        h("select.select", { disabled: !allowed, on: { change: (e) => { lever.breakEdge = e.target.value; rerun(); } } },
-          h("option", { value: "", text: "Keep every dependency" }),
-          cycleEdges.map((d) => h("option", { value: d.dependency_id, selected: lever.breakEdge === d.dependency_id, text: `${d.workload_id} needs ${d.depends_on_workload_id} (${d.dependency_id})` })))) : null,
-      h("div.row", null,
-        h("button.btn", { type: "button", disabled: !allowed, on: { click: () => { resetLevers(); drawLevers(); run(); } } }, "Reset all levers"),
-        h("span.small.muted", { text: "Sliders re-run when released; every run is saved and audited." }))));
+      cycleEdges.length ? group("Circular dependency", "These workloads depend on each other. Choose one link to ignore.",
+        h("label.field", { dataset: { cycle: "1" } }, h("span", { text: "Break a circular dependency" }),
+          h("select.select", { disabled: !allowed, on: { change: (e) => { lever.breakEdge = e.target.value; rerun(); } } },
+            h("option", { value: "", text: "Keep every dependency" }),
+            cycleEdges.map((d) => h("option", { value: d.dependency_id, selected: lever.breakEdge === d.dependency_id, text: `${d.workload_id} needs ${d.depends_on_workload_id} (${d.dependency_id})` }))))) : null,
+      h("p.small.muted", { text: "Every run is saved and recorded in the audit trail." })));
+    refreshChanged();
   }
 
+  const secLevers = h("div.wi-sec.wi-sec-first", null, card("Levers", "Each change re-runs the engine against the same baseline.", leversHost, [changedChip, resetBtn]));
+  const stack = h("div.stack", null,
+    !allowed ? callout(`${ROLE_LABEL[state.identity.role]} cannot run what-if analysis. Application owners and backup engineers can.`, "info", "Read-only role.") : null,
+    secLevers, h("div.wi-status-host", null, status), out);
   mount(main,
     pageHead("Plan", "What-if lab", "Change capacity, availability, objectives or recovery order and see, workload by workload, what gets better or worse and why."),
-    h("div.stack", null,
-      !allowed ? callout(`${ROLE_LABEL[state.identity.role]} cannot run what-if analysis. Application owners and backup engineers can.`, "info", "Read-only role.") : null,
-      card("Levers", "Each change re-runs the engine against the same baseline.", leversHost),
-      status,
-      out));
+    stack);
   drawLevers();
   if (allowed) run();
-  else mount(out, emptyState("What-if analysis needs a planning role", "Switch to Application owner or Backup engineer in the top bar."));
-  return () => ctrl?.abort();
+  else {
+    mount(secBefore, emptyState("What-if analysis needs a planning role", "Switch to Application owner or Backup engineer in the top bar."));
+  }
+  return () => { ctrl?.abort(); };
 }
