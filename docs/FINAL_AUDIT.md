@@ -4,11 +4,11 @@ Date: 2026-12-05
 Branch: `feat/soham` (`9d01cc0`, synced with `main` `aaae07c`)
 
 ## 1. Existing Implementation
-- **API & Persistence (`code/src/main.py`, `code/src/api/routes.py`, `code/src/persistence.py`):** FastAPI server on `0.0.0.0:8080`, static React UI serving, SQLite persistence for simulations/reports/restores/audit events, and full CRUD/workflow routes.
+- **API & Persistence (`code/src/main.py`, `code/src/api/routes.py`, `code/src/persistence.py`):** FastAPI server on `0.0.0.0:8080`, serves the static UI from `code/src/ui/`, SQLite persistence for simulations/reports/restores/audit events, and full CRUD/workflow routes.
 - **Data Adapters (`code/src/adapters/`):** 7-file synthetic loader (`DatasetBundle`) reading `docs/Data and FAQs/data/` or `data.zip`, plus allowlist-guarded `MockBackupPlatformAdapter`, `MockCmdbAdapter`, and `MockTicketingAdapter`.
 - **Simulation Engine (`code/src/engine/`):** `T1`–`T12` trust rules, NetworkX DAG waves & `simple_cycles`, `CapacityLedger`, contention-aware discrete-event scheduler, Monte Carlo `P50`/`P90`, `WhatIfComparison`, and plain-English explainability.
 - **Guardrails, Sandbox & Reporting (`code/src/guardrails/`, `code/src/sandbox/`, `code/src/reporting/`):** `SIMULATION_ONLY=true`, 4-role RBAC, 4-eyes approval, `RR-SYNTHETIC` watermark, SHA-256 hash-chained audit log, isolated file + SQLite clean-room restore, and 15-section JSON/HTML/Markdown reports.
-- **Frontend (`code/src/ui/`):** 9-tab React + TypeScript + Vite SPA with React Flow & Recharts.
+- **Frontend (`code/src/ui/`):** 7-tab static web UI: plain HTML/CSS and vanilla ES modules, with no build step and no third-party JavaScript. FastAPI serves it at `/` and `/assets` under a strict Content-Security-Policy. Charts are hand-built SVG with table views; the simulator plays a 10-step walkthrough and ends on a report that exports as PDF (print), HTML, Markdown, JSON or CSV.
 - **Baseline Tests:** `86 passed` (`pytest code/test -q`, including Hypothesis property tests in `test_engine_contract.py`).
 
 ## 2. Incomplete Modules / Gaps Identified
@@ -33,12 +33,12 @@ Inspected `.github/workflows/self-check.yml` and `.github/scripts/self-check.sh`
 - **Phase B:** Add `code/src/adapters/extended_scenarios.json` (`SCN006`–`SCN011`) + `docs/SCENARIO_CATALOG.md` without modifying `docs/Data and FAQs/data.zip`.
 - **Phase C:** Add `code/src/engine/validate.py` plausibility checker, aggregate application RPO/RTO summaries, `exceed_target_probability`, granular transfer factor, `target_capacity_overrides_tb`, and `synthetic_scale_count` (200+ deterministic workloads) in `models.py` + `simulate.py`.
 - **Phase D:** Add golden tests for all scenarios (`SCN001`–`SCN011`), expanded Hypothesis invariants (all 11 properties), and 200+ workload stress test.
-- **Phase E–F:** Wire extended scenarios into API (`?include_extended=true` / `simulate`) and UI, upgrade sandbox SQLite validation with `PRAGMA foreign_key_check`, and generate controlled restore evidence.
+- **Phase E–F:** Wire extended scenarios into the API (`/scenarios?include_extended=true`; `simulate`, `what-if` and `restore` accept `SCN006`–`SCN011`; the UI pickers list the five organiser scenarios), upgrade sandbox SQLite validation with `PRAGMA foreign_key_check`, and generate controlled restore evidence.
 - **Phase G–H:** Create `scripts/submission_preflight.py`, run full verification + preflight, and update `docs/FINAL_AUDIT.md` & `docs/IMPLEMENTATION_STATUS.md`.
 
 ## 6. Final Verification Results
-- **Test suite (`python -m pytest code/test -q`):** `101 passed` (engine unit/metamorphic tests, Hypothesis property tests, 11-scenario golden tests, 220-workload stress test, adapter/guardrail tests, sandbox/reporting tests, and API E2E tests).
+- **Test suite (`python -m pytest code/test -q`):** `163 passed` (re-run on 2026-12-06 after the UI merge and the hidden-dataset tests: engine unit/metamorphic tests, Hypothesis property tests, 11-scenario golden tests, 220-workload stress test, adapter/guardrail tests, sandbox/reporting tests, API E2E tests, hidden-dataset loading tests, and UI safety and security-header tests).
 - **Preflight (`python scripts/submission_preflight.py`):** `10/10` mandatory checks passed (`artifacts/reports/preflight.json` and `preflight.md` generated); 2 advisory manual items remain (`demo_video_link`, `presentation_deck`).
 - **Lint (`ruff check`):** `All checks passed!`
-- **UI Build (`npm run build` in `code/src/ui/`):** `tsc -b && vite build` succeeded (`dist/` built in 3.74s).
+- **UI:** no build step. FastAPI serves `code/src/ui/` as static files; `code/test/test_ui_and_security.py` checks that every referenced asset is served, that the UI never injects HTML or runs inline code, and that the security headers are set.
 - **Docker / CI:** Docker Desktop daemon was unavailable on this host during verification; `.github/workflows/self-check.yml` must be run on GitHub Actions after pushing.
