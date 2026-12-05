@@ -1,0 +1,53 @@
+"""Security guardrails and hash-chained audit trail for RecoverReady."""
+
+from src.guardrails.audit import (
+    GENESIS_HASH,
+    SYNTHETIC_WATERMARK,
+    AuditEntry,
+    AuditVerificationResult,
+    HashChainedAuditLog,
+)
+from src.guardrails.policy import (
+    ROLE_PERMISSIONS,
+    FourEyesApprovalError,
+    GuardrailViolationError,
+    Permission,
+    RBACAuthorizationError,
+    SimulationOnlyViolationError,
+    WatermarkValidationError,
+    authorize,
+    assert_non_production_target,
+    enforce_simulation_only,
+    get_role_permissions,
+    has_permission,
+    is_simulation_only,
+    tag_synthetic_watermark,
+    validate_four_eyes_approval,
+    validate_restore_guardrails,
+    verify_synthetic_watermark,
+)
+
+__all__ = [
+    "AuditEntry",
+    "AuditVerificationResult",
+    "FourEyesApprovalError",
+    "GENESIS_HASH",
+    "GuardrailViolationError",
+    "HashChainedAuditLog",
+    "Permission",
+    "RBACAuthorizationError",
+    "ROLE_PERMISSIONS",
+    "SYNTHETIC_WATERMARK",
+    "SimulationOnlyViolationError",
+    "WatermarkValidationError",
+    "assert_non_production_target",
+    "authorize",
+    "enforce_simulation_only",
+    "get_role_permissions",
+    "has_permission",
+    "is_simulation_only",
+    "tag_synthetic_watermark",
+    "validate_four_eyes_approval",
+    "validate_restore_guardrails",
+    "verify_synthetic_watermark",
+]
