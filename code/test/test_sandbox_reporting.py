@@ -72,6 +72,10 @@ def test_multi_workload_management_summary_is_separate_and_compact():
     assert len(reports["management_markdown"]) < 2500
     assert "@page{size:A4" in reports["management_html"]
     assert reports["management_json"]["affected_workloads_count"] == 8
+    assert reports["management_json"]["reliability_score"]["value"] == run.to_result().reliability_score.value
+    assert reports["technical_json"]["sections"]["1_executive_summary"]["reliability_score"]["value"] == run.to_result().reliability_score.value
+    assert "readiness index" in reports["management_markdown"]
+    assert "/100" in reports["management_html"]
 
 
 def test_multi_workload_report_includes_what_if_comparison():

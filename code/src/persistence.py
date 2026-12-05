@@ -174,6 +174,7 @@ class RecoverReadyStore:
                     "scenario_name": res.get("scenario_name"),
                     "inputs_hash": row["inputs_hash"],
                     "overall_verdict": row["overall_verdict"],
+                    "reliability_score": res.get("reliability_score"),
                     "created_at": row["created_at"],
                     "workload_count": len(res.get("workload_plans", [])),
                     "critical_path": res.get("critical_path", []),

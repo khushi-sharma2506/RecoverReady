@@ -32,6 +32,7 @@ def _normalized(plan: dict) -> dict:
         "corrective_actions": plan.get("corrective_actions") or [],
         "recovery_sequence": plan.get("recovery_sequence") or [],
         "assumptions": plan.get("assumptions") or [],
+        "reliability_score": plan.get("reliability_score"),
     }
 
 
@@ -46,6 +47,7 @@ def _summary(plan: dict, evidence: dict | None) -> dict:
         "rto_met": plan["rto_met"],
         "data_loss_minutes": plan["data_loss_minutes"],
         "estimated_rto_minutes": plan["timing"].get("estimated_rto_minutes"),
+        "reliability_score": plan.get("reliability_score"),
         "risks": (
             plan["reasons"]
             or ["No modeled blockers; perform a real exercise before production use."]
@@ -97,7 +99,9 @@ def generate_reports(plan: dict, evidence: dict | None = None) -> dict:
         f"Data loss: {summary['data_loss_minutes']} minutes (RPO met: {summary['rpo_met']}). "
         f"Estimated recovery: {summary['estimated_rto_minutes']} minutes (RTO met: {summary['rto_met']}).\n\n"
         f"Recovery point: {summary['recovery_point'] or 'none'}; location: {summary['recovery_target'] or 'none'}.\n\n"
-        "## Risks\n\n"
+        + (f"Modeled reliability: {summary['reliability_score']['value']}/100 (readiness index, not a recovery probability).\n\n"
+           if summary["reliability_score"] else "")
+        + "## Risks\n\n"
         + "\n".join(f"- {r}" for r in summary["risks"])
         + "\n\n"
         "## Next actions\n\n"
@@ -117,7 +121,10 @@ def generate_reports(plan: dict, evidence: dict | None = None) -> dict:
         f"<p>RPO met: {html.escape(str(summary['rpo_met']))}; "
         f"RTO met: {html.escape(str(summary['rto_met']))}. "
         f"Recovery point: {html.escape(str(summary['recovery_point']))}; target: {html.escape(str(summary['recovery_target']))}.</p>"
-        "<h2>Risks</h2><ul>"
+        + (f"<p>Modeled reliability: {html.escape(str(summary['reliability_score']['value']))}/100. "
+           "This readiness index is not a recovery probability.</p>"
+           if summary["reliability_score"] else "")
+        + "<h2>Risks</h2><ul>"
         + "".join(f"<li>{html.escape(reason)}</li>" for reason in summary["risks"])
         + "</ul><h2>Next actions</h2><ul>"
         + "".join(f"<li>{html.escape(action)}</li>" for action in summary["corrective_actions"])
@@ -192,6 +199,7 @@ def generate_simulation_reports(
             "scenario_id": res["scenario_id"],
             "scenario_name": res.get("scenario_name") or scn.get("scenario_name"),
             "overall_verdict": res["overall_verdict"],
+            "reliability_score": res.get("reliability_score"),
             "affected_workloads_count": len(plans),
             "verdict_breakdown": verdict_counts,
             "critical_path": res.get("critical_path", []),
@@ -223,6 +231,7 @@ def generate_simulation_reports(
                 "workload_name": p["workload_name"],
                 "wave": p["wave"],
                 "verdict": p["verdict"],
+                "reliability_score": p.get("reliability_score"),
                 "blocker": p.get("blocker"),
                 "explanation": p["explanation"],
             }
@@ -297,6 +306,7 @@ def generate_simulation_reports(
         f"- Affected workloads: {len(plans)} ({json.dumps(verdict_counts)})",
         f"- Critical path: {' -> '.join(res.get('critical_path', [])) or 'N/A'} ({res.get('critical_path_minutes')} min)",
         f"- Bottleneck: {res.get('bottleneck_summary', '')}",
+        f"- Modeled reliability score: {(res.get('reliability_score') or {}).get('value', 'N/A')}/100 (readiness index, not a recovery probability)",
         "",
         "## 2. Scenario Description",
         f"- Type: `{scn.get('scenario_type')}` | Incident time: `{scn.get('incident_time')}`",
@@ -304,16 +314,18 @@ def generate_simulation_reports(
         f"- Description: {scn.get('description')}",
         "",
         "## 3. Incident Impact & 4. Affected Workloads",
-        "| Workload | Wave | Selected RP | Target | RPO (est/obj min) | RTO (est/obj min) | Verdict |",
-        "|---|---:|---|---|---:|---:|---|",
+        "| Workload | Wave | Selected RP | Target | RPO (est/obj min) | RTO (est/obj min) | Reliability | Verdict |",
+        "|---|---:|---|---|---:|---:|---:|---|",
     ]
     for p in plans:
         rto_tot = p.get("rto_breakdown", {}).get("total_minutes", 0.0)
         md_lines.append(
             f"| {p['workload_id']} ({p['workload_name']}) | {p['wave']} | "
             f"{p.get('selected_recovery_point_id') or 'None'} | {p.get('selected_target_id') or 'None'} | "
-            f"{p.get('rpo_estimated_minutes') or 'N/A'} / {p.get('rpo_objective_minutes') or 'N/A'} | "
-            f"{rto_tot} / {p.get('rto_objective_minutes') or 'N/A'} | **{p['verdict']}** |"
+            f"{p.get('rpo_estimated_minutes') if p.get('rpo_estimated_minutes') is not None else 'N/A'} / "
+            f"{p.get('rpo_objective_minutes') if p.get('rpo_objective_minutes') is not None else 'N/A'} | "
+            f"{rto_tot} / {p.get('rto_objective_minutes') if p.get('rto_objective_minutes') is not None else 'N/A'} | "
+            f"{(p.get('reliability_score') or {}).get('value', 'N/A')}/100 | **{p['verdict']}** |"
         )
     md_lines.extend(
         [
@@ -373,6 +385,7 @@ def generate_simulation_reports(
         f"<td>{html.escape(str(p.get('selected_target_id') or 'None'))}</td>"
         f"<td>{html.escape(str(p.get('rpo_estimated_minutes') or 'N/A'))} / {html.escape(str(p.get('rpo_objective_minutes') or 'N/A'))}</td>"
         f"<td>{html.escape(str(p.get('rto_breakdown', {}).get('total_minutes', 0.0)))} / {html.escape(str(p.get('rto_objective_minutes') or 'N/A'))}</td>"
+        f"<td>{html.escape(str((p.get('reliability_score') or {}).get('value', 'N/A')))}/100</td>"
         f"<td><strong>{html.escape(p['verdict'])}</strong></td>"
         "</tr>"
         for p in plans
@@ -393,7 +406,7 @@ def generate_simulation_reports(
         f"<h2>1. Executive Summary &amp; Bottleneck</h2><p>{html.escape(res.get('bottleneck_summary', ''))}</p>"
         f"<h2>2–4. Affected Workloads, RPO &amp; RTO</h2>"
         "<table><thead><tr><th>Workload</th><th>Wave</th><th>Recovery Point</th><th>Target</th>"
-        "<th>RPO (est/obj min)</th><th>RTO (est/obj min)</th><th>Verdict</th></tr></thead>"
+        "<th>RPO (est/obj min)</th><th>RTO (est/obj min)</th><th>Reliability</th><th>Verdict</th></tr></thead>"
         f"<tbody>{rows_html}</tbody></table>"
         f"<h2>13. Recommendations</h2><ul>{actions_html}</ul>"
         "<h2>15. Assumptions &amp; Full JSON Appendix</h2>"
@@ -407,6 +420,7 @@ def generate_simulation_reports(
         "scenario_id": res["scenario_id"],
         "scenario_name": res.get("scenario_name") or scn.get("scenario_name"),
         "overall_verdict": res["overall_verdict"],
+        "reliability_score": res.get("reliability_score"),
         "affected_workloads_count": len(plans),
         "verdict_breakdown": verdict_counts,
         "critical_path_minutes": res.get("critical_path_minutes"),
@@ -421,6 +435,7 @@ def generate_simulation_reports(
         "# RecoverReady Management Summary",
         "",
         f"**{management['overall_verdict']}** | {management['scenario_name']} ({management['scenario_id']})",
+        f"**Modeled reliability:** {(management['reliability_score'] or {}).get('value', 'N/A')}/100. This is a readiness index, not a recovery probability.",
         "",
         f"**Impact:** {management['affected_workloads_count']} workloads; {counts}.",
         f"**Critical path:** {management['critical_path_minutes']} minutes.",
@@ -443,6 +458,8 @@ def generate_simulation_reports(
         f"<p><strong>{html.escape(str(management['overall_verdict']))}</strong> - "
         f"{html.escape(str(management['scenario_name']))} "
         f"({html.escape(str(management['scenario_id']))})</p>"
+        f"<p><strong>Modeled reliability:</strong> {(management['reliability_score'] or {}).get('value', 'N/A')}/100. "
+        "This readiness index is not a recovery probability.</p>"
         f"<p><strong>Impact:</strong> {management['affected_workloads_count']} workloads; "
         f"{html.escape(counts)}.<br><strong>Critical path:</strong> "
         f"{html.escape(str(management['critical_path_minutes']))} minutes.<br>"
