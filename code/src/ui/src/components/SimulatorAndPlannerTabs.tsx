@@ -183,8 +183,43 @@ export const SimulatorTab: React.FC<SimProps> = ({
             <span>
               Simulation Result — <span className="mono">{latestSim.simulation_id}</span> ({latestSim.scenario_id})
             </span>
-            <StatusBadge value={latestSim.overall_verdict} />
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span className={`badge ${latestSim.plausibility_passed === false ? "badge-amber" : "badge-green"}`}>
+                {latestSim.plausibility_passed === false ? "Plausibility Warnings" : "Plausibility Verified"}
+              </span>
+              <StatusBadge value={latestSim.overall_verdict} />
+            </div>
           </div>
+
+          <div className="grid-4" style={{ marginBottom: 14 }}>
+            <div className="card" style={{ padding: 10 }}>
+              <div className="kpi-label">Affected (Direct / Indirect)</div>
+              <div style={{ fontSize: 18, fontWeight: 700 }}>
+                {latestSim.directly_affected_count ?? latestSim.workload_plans.length} / {latestSim.indirectly_affected_count ?? 0}
+              </div>
+              <div className="kpi-sub">Recoverable: {latestSim.recovered_count ?? 0}</div>
+            </div>
+            <div className="card" style={{ padding: 10 }}>
+              <div className="kpi-label">Verdicts (Met / Risk / Fail / Blk)</div>
+              <div style={{ fontSize: 16, fontWeight: 700 }} className="mono">
+                {latestSim.met_count ?? 0} / {latestSim.at_risk_count ?? 0} / {latestSim.failed_count ?? 0} / {latestSim.blocked_count ?? 0}
+              </div>
+            </div>
+            <div className="card" style={{ padding: 10 }}>
+              <div className="kpi-label">Aggregate Makespan (App RTO)</div>
+              <div style={{ fontSize: 18, fontWeight: 700 }}>
+                {String(latestSim.application_rto_summary?.makespan_minutes ?? "—")} min
+              </div>
+              <div className="kpi-sub">Critical path: {latestSim.critical_path_minutes ?? 0} min</div>
+            </div>
+            <div className="card" style={{ padding: 10 }}>
+              <div className="kpi-label">Worst-Case Data Loss (RPO)</div>
+              <div style={{ fontSize: 18, fontWeight: 700 }}>
+                {String(latestSim.application_rpo_summary?.worst_case_rpo_minutes ?? "—")} min
+              </div>
+            </div>
+          </div>
+
           <div style={{ marginBottom: 10, fontSize: 13 }}>
             <strong>Bottleneck:</strong> {latestSim.bottleneck_summary}
           </div>
@@ -198,13 +233,13 @@ export const SimulatorTab: React.FC<SimProps> = ({
                   <th>Target</th>
                   <th>RPO (est / obj)</th>
                   <th>RTO (est / obj)</th>
-                  <th>P50 / P90 (modeled)</th>
+                  <th>P50 / P90 (P miss)</th>
                   <th>Verdict</th>
                   <th>Explainability</th>
                 </tr>
               </thead>
               <tbody>
-                {latestSim.workload_plans.map((p) => (
+                {latestSim.workload_plans.slice(0, 50).map((p) => (
                   <tr key={p.workload_id}>
                     <td>
                       <strong className="mono">{p.workload_id}</strong>
@@ -222,7 +257,11 @@ export const SimulatorTab: React.FC<SimProps> = ({
                     <td className="mono">
                       {p.verdict === "Blocked"
                         ? "—"
-                        : `${p.rto_breakdown.p50_minutes} / ${p.rto_breakdown.p90_minutes}m`}
+                        : `${p.rto_breakdown.p50_minutes} / ${p.rto_breakdown.p90_minutes}m${
+                            p.rto_breakdown.exceed_target_probability != null
+                              ? ` (${Math.round(p.rto_breakdown.exceed_target_probability * 100)}%)`
+                              : ""
+                          }`}
                     </td>
                     <td><StatusBadge value={p.verdict} /></td>
                     <td style={{ fontSize: 12, maxWidth: 380 }}>{p.explanation}</td>
@@ -231,6 +270,11 @@ export const SimulatorTab: React.FC<SimProps> = ({
               </tbody>
             </table>
           </div>
+          {latestSim.workload_plans.length > 50 && (
+            <div style={{ marginTop: 8, fontSize: 12, color: "var(--text-muted)" }}>
+              Showing first 50 of {latestSim.workload_plans.length} workloads (full results available in downloadable JSON/HTML report).
+            </div>
+          )}
 
           {latestSim.corrective_actions.length > 0 && (
             <div style={{ marginTop: 14 }}>

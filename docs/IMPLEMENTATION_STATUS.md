@@ -1,16 +1,14 @@
 # RecoverReady — Implementation Status & Audit
 
-Last updated: 2026-12-05 (Phases 1–7 complete)
+Last updated: 2026-12-05 (Final Engine, 11-Scenario Coverage, Preflight & Verification Complete)
 
 ## 1. Phase Checklist
 
-- [x] **Phase 1 — Audit & Stabilization:** Audited repository, verified 7 synthetic datasets (`docs/Data and FAQs/data.zip`), verified `.gitignore`, ran baseline tests.
-- [x] **Phase 2 — Backend Integration & Persistence:** Added SQLite persistence (`code/src/persistence.py`), wired `adapters/`, `engine/`, `guardrails/`, `sandbox/`, and `reporting/` into `code/src/api/routes.py` and `code/src/main.py`; implemented all inventory, simulation, what-if, restore, report, and audit endpoints.
-- [x] **Phase 3 — Simulation Engine Enhancements:** Added `WhatIfRequest` overrides (`priority_overrides`, `unavailable_regions_override`, `unavailable_targets_override`, `require_clean_room_override`, `scheduling_policy`), rich deterministic plan fields (`rejected_points`, `target_checks`, `target_utilization`, timeline fields), `compare_results()`, and invalid bandwidth/slot guards in `capacity.py`.
-- [x] **Phase 4 — Controlled Recovery Sandbox & Guardrails:** Connected RBAC, four-eyes approval (1-step and 2-step `PENDING_APPROVAL` → `approve`), idempotency keys, isolated synthetic clean-room restore (SHA-256 + file count/bytes + SQLite `PRAGMA integrity_check` + optional Restic CLI runner), 15-section JSON/HTML/Markdown reports, and persisted SHA-256 hash-chained audit trail.
-- [x] **Phase 5 — Frontend Dashboard (`code/src/ui/`):** Built and compiled React + TypeScript + Vite dashboard with all 9 required screens (Overview, Workload Inventory, Backup Intelligence, React Flow Dependency Explorer, Scenario Simulator, Recovery Planning Gantt, What-If Comparison, Controlled Restore, Reports & Audit).
-- [x] **Phase 6 — Integration & Verification:** Verified live FastAPI + built UI serving on HTTP, ran `ruff check` (0 errors), and passed 83 pytest unit/integration/E2E tests including `SCN002` end-to-end.
-- [x] **Phase 7 — Submission Polish:** Added SVG & Markdown architecture diagrams (`artifacts/arch/`), completed `README.md`, `code/src/README.md`, `code/test/README.md`, updated `Dockerfile` (multi-stage Node UI build + Python backend), and removed placeholder READMEs.
+- [x] **Phase A–B — Audit & Scenario Catalog:** Audited repo and evaluator (`.github/scripts/self-check.sh`), created `docs/FINAL_AUDIT.md`, `docs/SCENARIO_CATALOG.md`, and `code/src/adapters/extended_scenarios.json` (`SCN006`–`SCN011`) preserving `SCN001`–`SCN005`.
+- [x] **Phase C — Engine Correctness & Plausibility:** Added `code/src/engine/validate.py` post-run plausibility checks, aggregate application RPO/RTO summaries, `rpo_variance_minutes`, `exceed_target_probability`, granular restore volume scaling, `target_capacity_overrides_tb`, platform compatibility for Kubernetes/OpenShift/VMware, and deterministic 200+ workload stress scaling.
+- [x] **Phase D — Scenario Golden, Property & Stress Tests:** Added `code/test/test_scenario_golden.py` covering all 11 scenarios (`SCN001`–`SCN011`), Hypothesis invariants, and 220-workload stress test (`101 passed`).
+- [x] **Phase E–F — Frontend & FK Sandbox Validation:** Wired extended scenarios into API (`?include_extended=true`) and React UI (`SimulatorAndPlannerTabs.tsx`), upgraded sandbox SQLite verification with `PRAGMA foreign_key_check`, and generated `artifacts/evidence/controlled_restores.json`.
+- [x] **Phase G–H — Preflight & Verification:** Created `scripts/submission_preflight.py` (`10/10` mandatory checks passed; `artifacts/reports/preflight.{json,md}` generated).
 
 ## 2. Environment Notes & Remaining Manual Steps
 - **Host Python `hypothesis`:** `code/test/test_engine_contract.py` requires `hypothesis` (included in `code/requirements.txt` for Docker/CI, not installed on the local host Python 3.13 environment).

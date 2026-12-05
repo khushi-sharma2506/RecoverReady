@@ -47,8 +47,10 @@ export const api = {
     }>("/health"),
   workloads: () =>
     apiFetch<{ items: Workload[]; total: number }>("/api/v1/workloads"),
-  scenarios: () =>
-    apiFetch<{ items: Scenario[]; total: number }>("/api/v1/scenarios"),
+  scenarios: (includeExtended = true) =>
+    apiFetch<{ items: Scenario[]; total: number }>(
+      `/api/v1/scenarios?include_extended=${includeExtended ? "true" : "false"}`
+    ),
   targets: () =>
     apiFetch<{ items: RecoveryTarget[]; total: number }>("/api/v1/targets"),
   dependencies: () =>

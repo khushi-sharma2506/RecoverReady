@@ -1,0 +1,112 @@
+[
+  {
+    "scenario_id": "SCN006",
+    "scenario_name": "Accidental Deletion (Granular Object)",
+    "description": "Accidental deletion of critical documents on Document Management requiring granular pre-deletion point recovery without disturbing unrelated workloads.",
+    "scenario_type": "ACCIDENTAL_DELETION",
+    "canonical_type": "ACCIDENTAL_DELETION",
+    "source": "extended_pack",
+    "incident_time": "2026-11-25T18:03:40Z",
+    "affected_workloads": ["WL006"],
+    "unavailable_regions": [],
+    "unavailable_targets": [],
+    "required_target_type": null,
+    "require_immutable": false,
+    "require_verified_integrity": true,
+    "require_clean_malware_scan": true,
+    "granular_volume_fraction": 0.15
+  },
+  {
+    "scenario_id": "SCN007",
+    "scenario_name": "OpenShift / VM Host Loss",
+    "description": "Loss of hypervisor, OpenShift worker nodes, and host identity service requiring infrastructure-first wave ordering and platform-compatible destination targets.",
+    "scenario_type": "OCP_VM_LOSS",
+    "canonical_type": "OCP_VM_LOSS",
+    "source": "extended_pack",
+    "incident_time": "2026-11-25T18:03:40Z",
+    "affected_workloads": ["WL009", "WL012", "WL018", "WL020"],
+    "unavailable_regions": [],
+    "unavailable_targets": [],
+    "required_target_type": null,
+    "require_immutable": false,
+    "require_verified_integrity": true,
+    "require_clean_malware_scan": true
+  },
+  {
+    "scenario_id": "SCN008",
+    "scenario_name": "Recovery-Site Capacity Shortage",
+    "description": "Severely constrained destination capacity forcing priority-ordered allocation and explicit CAPACITY_SHORTFALL blockers for overflow workloads.",
+    "scenario_type": "CAPACITY_SHORTAGE",
+    "canonical_type": "CAPACITY_SHORTAGE",
+    "source": "extended_pack",
+    "incident_time": "2026-11-25T18:03:40Z",
+    "affected_workloads": ["WL001", "WL002", "WL003", "WL004", "WL005", "WL009"],
+    "unavailable_regions": [],
+    "unavailable_targets": [],
+    "required_target_type": null,
+    "require_immutable": false,
+    "require_verified_integrity": false,
+    "require_clean_malware_scan": true,
+    "target_capacity_overrides_tb": {
+      "TGT001": 1.2,
+      "TGT002": 1.5,
+      "TGT003": 2.0,
+      "TGT004": 0.5
+    }
+  },
+  {
+    "scenario_id": "SCN009",
+    "scenario_name": "Rack / Infrastructure Group Loss",
+    "description": "Failure of rack infrastructure hosting core identity and banking services plus local primary storage repository TGT001.",
+    "scenario_type": "RACK_LOSS",
+    "canonical_type": "RACK_LOSS",
+    "source": "extended_pack",
+    "incident_time": "2026-11-25T18:03:40Z",
+    "affected_workloads": ["WL001", "WL002", "WL009"],
+    "unavailable_regions": [],
+    "unavailable_targets": ["TGT001"],
+    "required_target_type": null,
+    "require_immutable": false,
+    "require_verified_integrity": true,
+    "require_clean_malware_scan": true
+  },
+  {
+    "scenario_id": "SCN010",
+    "scenario_name": "Regional Outage (India)",
+    "description": "Complete unavailability of the India region removing all regional storage targets and forcing cross-region recovery of all 11 India workloads.",
+    "scenario_type": "REGIONAL_OUTAGE",
+    "canonical_type": "REGIONAL_OUTAGE",
+    "source": "extended_pack",
+    "incident_time": "2026-11-25T18:03:40Z",
+    "affected_workloads": [
+      "WL001", "WL002", "WL003", "WL005", "WL008",
+      "WL009", "WL011", "WL013", "WL015", "WL018", "WL020"
+    ],
+    "unavailable_regions": ["India"],
+    "unavailable_targets": [],
+    "required_target_type": null,
+    "require_immutable": false,
+    "require_verified_integrity": false,
+    "require_clean_malware_scan": true
+  },
+  {
+    "scenario_id": "SCN011",
+    "scenario_name": "Mass Concurrent Recovery (200+ Workloads)",
+    "description": "Large-scale concurrent recovery stress event combining the 20 estate workloads with 200 deterministically generated synthetic workloads.",
+    "scenario_type": "MASS_CONCURRENT_RECOVERY",
+    "canonical_type": "MASS_CONCURRENT_RECOVERY",
+    "source": "extended_pack",
+    "incident_time": "2026-11-25T18:03:40Z",
+    "affected_workloads": [
+      "WL001", "WL002", "WL003", "WL004", "WL005", "WL006", "WL007", "WL008", "WL009", "WL010",
+      "WL011", "WL012", "WL013", "WL014", "WL015", "WL016", "WL017", "WL018", "WL019", "WL020"
+    ],
+    "unavailable_regions": [],
+    "unavailable_targets": [],
+    "required_target_type": null,
+    "require_immutable": false,
+    "require_verified_integrity": false,
+    "require_clean_malware_scan": true,
+    "synthetic_scale_count": 200
+  }
+]

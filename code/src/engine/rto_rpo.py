@@ -126,8 +126,14 @@ def _stream_seed(seed: int, key: str) -> int:
     return int.from_bytes(hashlib.sha256(f"{seed}:{key}".encode()).digest()[:8], "big")
 
 
-def monte_carlo(components: RtoComponents, runs: int, jitter: float, seed: int, key: str = "") -> Tuple[float, float]:
-    """Modeled P50/P90: each component scaled by an independent uniform factor in [1-j, 1+j].
+def monte_carlo(
+    components: RtoComponents,
+    runs: int,
+    jitter: float,
+    seed: int,
+    key: str = "",
+) -> Tuple[float, float]:
+    """Modeled P50/P90: each component scaled by uniform [1-j, 1+j].
 
     A modeled range for the assumptions we chose, not a measured probability.
     """
@@ -140,17 +146,42 @@ def monte_carlo(components: RtoComponents, runs: int, jitter: float, seed: int, 
     return statistics.median(totals), deciles[8]
 
 
-def to_breakdown(c: RtoComponents, p50: float, p90: float) -> RtoBreakdown:
+def exceed_target_probability(
+    components: RtoComponents,
+    objective: float,
+    runs: int,
+    jitter: float,
+    seed: int,
+    key: str = "",
+) -> float:
+    """Modeled fraction of Monte Carlo trials whose RTO exceeds objective."""
+    rng = random.Random(_stream_seed(seed, key))
+    base = components.as_dict()
+    exceeds = sum(
+        1
+        for _ in range(max(runs, 2))
+        if sum(v * rng.uniform(1.0 - jitter, 1.0 + jitter) for v in base.values()) > objective
+    )
+    return round(exceeds / max(runs, 2), 4)
+
+
+def to_breakdown(
+    c: RtoComponents,
+    p50: float,
+    p90: float,
+    exceed_prob: Optional[float] = None,
+) -> RtoBreakdown:
     return RtoBreakdown(
-        queue_minutes=round(c.queue, 2),
-        retrieve_minutes=round(c.retrieve, 2),
-        transfer_minutes=round(c.transfer, 2),
-        restore_minutes=round(c.restore, 2),
-        dependency_wait_minutes=round(c.dep_wait, 2),
-        validate_minutes=round(c.validate, 2),
-        total_minutes=round(c.total, 2),
-        p50_minutes=round(p50, 2),
-        p90_minutes=round(p90, 2),
+        queue_minutes=round(c.queue, 1),
+        retrieve_minutes=round(c.retrieve, 1),
+        transfer_minutes=round(c.transfer, 1),
+        restore_minutes=round(c.restore, 1),
+        dependency_wait_minutes=round(c.dep_wait, 1),
+        validate_minutes=round(c.validate, 1),
+        total_minutes=round(c.total, 1),
+        p50_minutes=round(p50, 1),
+        p90_minutes=round(p90, 1),
+        exceed_target_probability=exceed_prob,
     )
 
 

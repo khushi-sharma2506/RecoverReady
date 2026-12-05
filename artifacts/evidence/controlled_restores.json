@@ -1,5 +1,6 @@
 {
   "scope": "local synthetic source, backup repository, and temporary clean-room",
+  "watermark": "RR-SYNTHETIC",
   "file_share": {
     "status": "PASSED",
     "expected_file_count": 3,
@@ -19,7 +20,7 @@
       "invoice-002.csv": "350d1e3bd53ede26e707fec87dcd4962ab2f8b89a9216cd8f4a7e31b1722bc85",
       "readme.txt": "ad30900ca2a9411b4b51ff81255a325a4219aa05f58bdc8264a3136ea3b422b0"
     },
-    "duration_ms": 64.032
+    "duration_ms": 1.757
   },
   "database": {
     "status": "PASSED",
@@ -27,7 +28,7 @@
     "restored_row_count": 3,
     "expected_rows_sha256": "263b5e26bd2b99a436de71e940071b018eeea44c2031fe9b3626f9a81257388c",
     "restored_rows_sha256": "263b5e26bd2b99a436de71e940071b018eeea44c2031fe9b3626f9a81257388c",
-    "duration_ms": 49.297
+    "duration_ms": 2.29
   },
   "all_passed": true
 }

@@ -249,6 +249,16 @@ def _load_from_zip(zip_path: Path) -> DatasetBundle:
     )
 
 
+def load_extended_scenarios(path: Optional[Path] = None) -> List[Scenario]:
+    """Load extended scenario packs (SCN006-SCN011) without modifying organiser datasets."""
+    resolved = path if path is not None else Path(__file__).resolve().with_name("extended_scenarios.json")
+    if not resolved.is_file():
+        return []
+    with resolved.open("r", encoding="utf-8") as handle:
+        raw = json.load(handle)
+    return [Scenario.model_validate(item) for item in raw]
+
+
 def load_all_datasets(data_dir: Optional[Path] = None) -> DatasetBundle:
     """Load all 7 synthetic RecoverReady files into a validated DatasetBundle."""
     if data_dir is not None:

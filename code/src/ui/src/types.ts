@@ -119,6 +119,7 @@ export interface RtoBreakdown {
   total_minutes: number;
   p50_minutes: number;
   p90_minutes: number;
+  exceed_target_probability?: number | null;
 }
 
 export interface WorkloadRecoveryPlan {
@@ -216,16 +217,30 @@ export interface SimulationResult {
   inputs_hash: string;
   scenario_id: string;
   scenario_name?: string | null;
+  incident_timestamp?: string | null;
+  random_seed?: number;
   overall_verdict: Verdict;
+  affected_workload_count?: number;
+  directly_affected_count?: number;
+  indirectly_affected_count?: number;
+  recovered_count?: number;
+  met_count?: number;
+  at_risk_count?: number;
+  failed_count?: number;
+  blocked_count?: number;
   circular_dependencies: string[][];
   recovery_waves: Record<string, string[]>;
   critical_path: string[];
   critical_path_minutes?: number | null;
   workload_plans: WorkloadRecoveryPlan[];
   target_utilization: TargetUtilization[];
+  application_rpo_summary?: Record<string, unknown>;
+  application_rto_summary?: Record<string, unknown>;
   bottleneck_summary: string;
   corrective_actions: string[];
   assumptions: Record<string, unknown>;
+  plausibility_passed?: boolean;
+  validation_warnings?: string[];
   comparison?: WhatIfComparison | null;
   simulation_only: boolean;
 }
