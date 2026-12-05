@@ -156,6 +156,11 @@ export const BLOCKER_TEXT = {
   NO_RECOVERY_POINTS: "No recovery points exist",
   NO_SLOTS: "No recovery slots available",
   INVALID_BANDWIDTH: "Target bandwidth is zero or invalid",
+  COMPUTE_SHORTFALL: "Not enough CPU or memory on any eligible target",
+  INFRA_CONFIG_MISSING: "VM or cluster definition was never backed up",
+  IMAGE_UNAVAILABLE: "Container image can't be pulled",
+  NO_TRUSTED_RECOVERY_CREDENTIAL: "No trusted recovery credential",
+  NO_APPROVAL_PATH: "Recovery approvals can't be completed",
 };
 export const humanBlocker = (code) => (code ? BLOCKER_TEXT[code] || code.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : "");
 

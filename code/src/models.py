@@ -132,14 +132,72 @@ class Scenario(FrozenModel):
     granular_volume_fraction: Optional[float] = None
     target_capacity_overrides_tb: Dict[str, float] = Field(default_factory=dict)
     synthetic_scale_count: int = 0
+    # Extended-scenario inputs (all optional; the defaults change nothing).
+    deleted_objects: List[str] = Field(default_factory=list)  # what was deleted (file, table, records)
+    granular_restore_available: Optional[bool] = None  # None: decide from the platform (A20)
+    failed_components: List[str] = Field(default_factory=list)  # racks, hosts, clusters from the infrastructure overlay
+    config_missing: List[str] = Field(default_factory=list)  # workloads whose infrastructure definition is lost
+    image_missing: List[str] = Field(default_factory=list)  # workloads whose container image can't be pulled
+    volume_unavailable: List[str] = Field(default_factory=list)  # workloads whose persistent volume is lost
+    validation_failures: List[str] = Field(default_factory=list)  # workloads whose restored data fails validation
+    target_capacity_reduction_pct: Dict[str, float] = Field(default_factory=dict)
+    target_slot_overrides: Dict[str, int] = Field(default_factory=dict)
+    target_bandwidth_overrides_mbps: Dict[str, int] = Field(default_factory=dict)
+    identity_failures: List[str] = Field(default_factory=list)  # see engine.identity.IDENTITY_FAILURES
+    compromised_credentials: List[str] = Field(default_factory=list)
+    cross_region_bandwidth_mbps: Optional[int] = Field(default=None, gt=0)  # shared link between regions
+    additional_targets: List[RecoveryTarget] = Field(default_factory=list)  # synthetic, this scenario only
+    restrict_sources_to_required_type: bool = True  # False: any trusted reachable copy may feed the required target
+    granular_unavailable: List[str] = Field(default_factory=list)  # workloads whose backup product can't restore one object
+    assess_compute: bool = False  # check CPU/memory against the infrastructure overlay (needs overlay data)
+
+
+class OverlayWorkload(FrozenModel):
+    host: Optional[str] = None
+    cluster: Optional[str] = None
+    shared_storage: List[str] = Field(default_factory=list)
+    cpu: float = Field(default=0, ge=0)
+    memory_gb: float = Field(default=0, ge=0)
+    config_backup: bool = True  # infrastructure definition (VM template, manifests) is backed up
+    image_available: Optional[bool] = None  # container image can be pulled; None: not a container
+    persistent_volumes: List[str] = Field(default_factory=list)
+
+
+class OverlayCredential(FrozenModel):
+    credential_id: str
+    kind: Literal["admin", "break_glass", "service"]
+    vault: str
+    approved: bool = True
+
+
+class OverlayIdentity(FrozenModel):
+    services: List[str] = Field(default_factory=list)  # workloads that provide identity
+    components: Dict[str, Optional[str]] = Field(default_factory=dict)  # SSO / MFA / PKI -> workload (None: not represented)
+    primary_vault: str = "primary"
+    credentials: List[OverlayCredential] = Field(default_factory=list)
+    repository_auth: Dict[str, Literal["directory", "local"]] = Field(default_factory=dict)  # target -> how operators log in
+
+
+class InfrastructureOverlay(FrozenModel):
+    """Synthetic infrastructure the organisers' files don't describe (racks, hosts, clusters, compute,
+    identity). Kept apart from the source data and labelled; an optional 8th file for other datasets."""
+    source: str = "synthetic_overlay"
+    watermark: str = "RR-SYNTHETIC"
+    racks: Dict[str, List[str]] = Field(default_factory=dict)  # rack -> hosts, storage and targets inside it
+    hosts: Dict[str, str] = Field(default_factory=dict)  # host -> cluster
+    workloads: Dict[str, OverlayWorkload] = Field(default_factory=dict)
+    target_compute: Dict[str, Dict[str, float]] = Field(default_factory=dict)  # target -> {"cpu", "memory_gb"}
+    identity: OverlayIdentity = Field(default_factory=OverlayIdentity)
 
 
 class RtoBreakdown(FrozenModel):
+    provision_minutes: float = 0.0  # infrastructure rebuild (A22); 0 unless the scenario needs it
     queue_minutes: float = 0.0
     retrieve_minutes: float = 0.0
     transfer_minutes: float = 0.0
     restore_minutes: float = 0.0
     dependency_wait_minutes: float = 0.0
+    startup_minutes: float = 0.0  # application start after prerequisites (A23); 0 unless rebuilt
     validate_minutes: float = 0.0
     total_minutes: float = 0.0
     p50_minutes: float = 0.0
@@ -168,7 +226,7 @@ class WhatIfRequest(SimulationRequest):
     unavailable_regions_override: Optional[List[str]] = None
     unavailable_targets_override: Optional[List[str]] = None
     require_clean_room_override: Optional[bool] = None
-    scheduling_policy: Literal["tier_weighted", "rto_first", "size_first"] = "tier_weighted"
+    scheduling_policy: Literal["tier_weighted", "rto_first", "size_first", "fair_share"] = "tier_weighted"
 
 
 class WorkloadRecoveryPlan(FrozenModel):
@@ -203,6 +261,13 @@ class WorkloadRecoveryPlan(FrozenModel):
     rejected_points: List[Dict[str, Any]] = Field(default_factory=list)
     target_checks: List[Dict[str, Any]] = Field(default_factory=list)
     corrective_actions: List[str] = Field(default_factory=list)
+    restore_mode: Optional[Literal["granular", "full"]] = None
+    restore_mode_reason: Optional[str] = None
+    full_restore_extra_minutes: Optional[float] = None  # what a full restore costs over a granular one
+    deleted_objects: List[str] = Field(default_factory=list)
+    validation_result: Optional[Literal["PASSED", "FAILED", "NOT_RUN"]] = None
+    validation_checks: List[Dict[str, str]] = Field(default_factory=list)
+    infrastructure: Dict[str, Any] = Field(default_factory=dict)  # rack, host, cluster, rebuild times
 
 
 class WhatIfWorkloadDelta(FrozenModel):
@@ -269,6 +334,12 @@ class SimulationResult(FrozenModel):
     plausibility_passed: bool = True
     validation_warnings: List[str] = Field(default_factory=list)
     data_warnings: List[str] = Field(default_factory=list)  # data-quality notes from loading that touch this run
+    incident_details: Dict[str, Any] = Field(default_factory=dict)
+    capacity_summary: Dict[str, Any] = Field(default_factory=dict)
+    schedule_stats: Dict[str, Any] = Field(default_factory=dict)
+    infrastructure_assessment: Dict[str, Any] = Field(default_factory=dict)
+    identity_assessment: Dict[str, Any] = Field(default_factory=dict)
+    indirect_impacts: List[Dict[str, Any]] = Field(default_factory=list)  # running workloads that wait on a failed prerequisite
     comparison: Optional[WhatIfComparison] = None
     simulation_only: bool = True
 

@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
-from src.engine.dataset import DatasetError, parse_tables, read_raw
+from src.engine.dataset import OVERLAY_FILE, ORGANISER_INVENTORY_SHA256, DatasetError, inventory_hash, parse_tables, read_raw
 from src.models import (
     BackupJob,
+    InfrastructureOverlay,
     BackupPolicy,
     DependencyEdge,
     RecoveryPoint,
@@ -75,6 +75,7 @@ class DatasetBundle:
     source_dir: Path
     watermark: str = "RR-SYNTHETIC"
     warnings: List[str] = field(default_factory=list)  # data-quality notes (see parse_tables)
+    overlay: Optional[InfrastructureOverlay] = None  # synthetic infrastructure (see engine.dataset)
 
     _workloads_by_id: Dict[str, Workload] = field(init=False, repr=False)
     _policies_by_workload: Dict[str, BackupPolicy] = field(init=False, repr=False)
@@ -163,17 +164,6 @@ def load_extended_scenarios(path: Optional[Path] = None) -> List[Scenario]:
     return [Scenario.model_validate(item) for item in raw]
 
 
-# Workload inventory (id|name|platform|size) of the organisers' data. The extended pack names their
-# workload IDs, so it is only offered on that inventory: on any other dataset the same IDs mean
-# different workloads and the pack would give confident, wrong verdicts.
-ORGANISER_INVENTORY_SHA256 = "e48ad72a56b6ddb30293403ae935c9696556827ac863a5cc1088ae6434b316d9"
-
-
-def inventory_hash(workloads: Iterable[Workload]) -> str:
-    rows = sorted(f"{w.workload_id}|{w.workload_name}|{w.platform}|{w.data_size_gb:g}" for w in workloads)
-    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
-
-
 def extended_scenarios_for(workloads: Iterable[Workload]) -> List[Scenario]:
     """The extended pack, but only when the loaded workloads are the organisers' ones."""
     return load_extended_scenarios() if inventory_hash(workloads) == ORGANISER_INVENTORY_SHA256 else []
@@ -201,4 +191,5 @@ def load_all_datasets(data_dir: Optional[Path] = None) -> DatasetBundle:
         scenarios=tables["scenarios.json"],
         source_dir=resolved,
         warnings=warnings,
+        overlay=tables[OVERLAY_FILE],
     )

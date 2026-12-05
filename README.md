@@ -109,7 +109,7 @@ Each output has a SHA-256 manifest, structured account/transaction rows, duplica
 - `GET /api/v1/audit`, `GET /api/v1/audit/verify`
 - `GET /api/v1/data-quality` — what the loader fixed or ignored in the dataset (references to missing records, unknown values); each simulation also lists the ones it touches in `data_warnings`
 
-Any dataset in the organisers' 7-file format can be loaded with `RECOVERREADY_DATA_DIR` (folder or zip). A file that can't be used returns `422` with every bad cell named as file, row and column. Errors are always JSON with a `detail` field: `400` for a request that makes no sense, `404` for an unknown ID in the URL, `422` for schema failures or an unusable dataset, and `500` (with a reference, never a traceback) for anything unexpected. The extended scenarios SCN006–011 are only offered on the organisers' workload inventory.
+Any dataset in the organisers' 7-file format can be loaded with `RECOVERREADY_DATA_DIR` (folder or zip). A file that can't be used returns `422` with every bad cell named as file, row and column. Errors are always JSON with a `detail` field: `400` for a request that makes no sense, `404` for an unknown ID in the URL, `422` for schema failures or an unusable dataset, and `500` (with a reference, never a traceback) for anything unexpected. The extended scenarios SCN006–013 (see `docs/SCENARIO_CATALOG.md`) are only offered on the organisers' workload inventory.
 
 ## Tech stack
 - **Frontend:** HTML, CSS and native ES modules; hand-written SVG charts; no framework, bundler or npm dependencies

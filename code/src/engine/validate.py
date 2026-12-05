@@ -27,11 +27,13 @@ def validate_simulation_result(result: SimulationResult, *, capacity_by_target_g
 
         b = p.rto_breakdown
         comp_sum = (
-            b.queue_minutes
+            b.provision_minutes
+            + b.queue_minutes
             + b.retrieve_minutes
             + b.transfer_minutes
             + b.restore_minutes
             + b.dependency_wait_minutes
+            + b.startup_minutes
             + b.validate_minutes
         )
         if abs(b.total_minutes - comp_sum) > 0.6:

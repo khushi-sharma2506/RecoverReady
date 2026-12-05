@@ -14,6 +14,8 @@ from .rto_rpo import MEGABITS_PER_GB, RpoEstimate, RtoComponents
 from .trust import PointDecision, Selection
 
 COMPONENT_LABELS = {
+    "provision": "rebuilding the infrastructure",
+    "startup": "starting the application",
     "queue": "waiting for a free recovery slot",
     "retrieve": "retrieving the copy",
     "transfer": "transferring the data",
@@ -23,6 +25,11 @@ COMPONENT_LABELS = {
 }
 
 BLOCKER_TEXT = {
+    "INFRA_CONFIG_MISSING": "its VM or cluster definition can't be recreated",
+    "IMAGE_UNAVAILABLE": "its container image can't be pulled",
+    "COMPUTE_SHORTFALL": "no target has enough CPU or memory",
+    "NO_TRUSTED_RECOVERY_CREDENTIAL": "no trusted recovery credential is available",
+    "NO_APPROVAL_PATH": "recovery approvals can't be completed",
     "NO_RECOVERY_POINTS": "no backup exists",
     "NO_IMMUTABLE_POINT": "no immutable backup exists",
     "NO_TRUSTED_POINT": "no clean, trusted backup is available",

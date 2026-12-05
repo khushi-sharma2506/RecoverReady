@@ -1,4 +1,4 @@
-"""Golden tests for all 11 scenarios, Hypothesis invariants, plausibility checks, and 220-workload stress test."""
+"""Golden tests for all 13 scenarios, Hypothesis invariants, plausibility checks, and 220-workload stress test."""
 
 from __future__ import annotations
 
@@ -47,14 +47,16 @@ def _full_dataset():
         ("SCN004", "NETWORK_OUTAGE"),
         ("SCN005", "DATABASE_CORRUPTION"),
         ("SCN006", "ACCIDENTAL_DELETION"),
-        ("SCN007", "OCP_VM_LOSS"),
-        ("SCN008", "CAPACITY_SHORTAGE"),
+        ("SCN007", "CAPACITY_SHORTAGE"),
+        ("SCN008", "OCP_VM_LOSS"),
         ("SCN009", "RACK_LOSS"),
-        ("SCN010", "REGIONAL_OUTAGE"),
-        ("SCN011", "MASS_CONCURRENT_RECOVERY"),
+        ("SCN010", "MASS_CONCURRENT_RECOVERY"),
+        ("SCN011", "IDENTITY_COMPROMISE"),
+        ("SCN012", "RANSOMWARE"),
+        ("SCN013", "REGIONAL_OUTAGE"),
     ],
 )
-def test_all_11_scenarios_end_to_end_golden(scenario_id: str, expected_type: str):
+def test_all_13_scenarios_end_to_end_golden(scenario_id: str, expected_type: str):
     ds = _full_dataset()
     assert ds.scenarios[scenario_id].scenario_type == expected_type
 
@@ -89,40 +91,38 @@ def test_scenario_specific_behaviours():
     assert r6.workload_plans[0].transfer_volume_gb == pytest.approx(90.0)  # 600 * 0.15
     assert r6.workload_plans[0].verdict != Verdict.BLOCKED
 
-    # SCN007 OCP/VM Loss: Object Storage (TGT002) rejected as INCOMPATIBLE; WL009 infrastructure before WL018/WL020
+    # SCN007 Capacity Shortage: constrained storage produces CAPACITY_SHORTFALL blockers
     r7 = run_engine(ds, SimulationRequest(scenario_id="SCN007")).to_result()
-    by_id7 = {p.workload_id: p for p in r7.workload_plans}
-    assert by_id7["WL009"].wave < by_id7["WL018"].wave
-    assert by_id7["WL009"].wave < by_id7["WL020"].wave
-    tgt002_check = next(c for c in by_id7["WL012"].target_checks if c["target_id"] == "TGT002")
+    assert r7.blocked_count >= 1
+    assert any(p.blocker == "CAPACITY_SHORTFALL" for p in r7.workload_plans)
+
+    # SCN008 VM/K8s: Object Storage (TGT002) rejected as INCOMPATIBLE for the Kubernetes workload
+    r8 = run_engine(ds, SimulationRequest(scenario_id="SCN008")).to_result()
+    by_id8 = {p.workload_id: p for p in r8.workload_plans}
+    tgt002_check = next(c for c in by_id8["WL020"].target_checks if c["target_id"] == "TGT002")
     assert tgt002_check["eligible"] is False
     assert any("can't run on Object Storage" in reason for reason in tgt002_check["reasons"])
 
-    # SCN008 Capacity Shortage: constrained storage produces CAPACITY_SHORTFALL blockers
-    r8 = run_engine(ds, SimulationRequest(scenario_id="SCN008")).to_result()
-    assert r8.blocked_count >= 1
-    assert any(p.blocker == "CAPACITY_SHORTFALL" for p in r8.workload_plans)
-
-    # SCN009 Rack Loss: TGT001 unavailable, WL009 recovers before WL001 and WL002
+    # SCN009 Rack Failure: co-located TGT001 unavailable, WL009 recovers before WL001 and WL002
     r9 = run_engine(ds, SimulationRequest(scenario_id="SCN009")).to_result()
     by_id9 = {p.workload_id: p for p in r9.workload_plans}
     assert by_id9["WL009"].wave < by_id9["WL001"].wave
     assert all(p.selected_target_id != "TGT001" for p in r9.workload_plans if p.selected_target_id)
 
-    # SCN010 Regional Outage (India): all 11 India workloads evaluated, only US TGT003 eligible
-    r10 = run_engine(ds, SimulationRequest(scenario_id="SCN010")).to_result()
-    assert r10.affected_workload_count == 11
-    for p in r10.workload_plans:
+    # SCN013 Regional Outage (India): all 11 India workloads evaluated, only US TGT003 eligible
+    r13 = run_engine(ds, SimulationRequest(scenario_id="SCN013")).to_result()
+    assert r13.affected_workload_count == 11
+    for p in r13.workload_plans:
         if p.selected_target_id is not None:
             assert p.selected_target_id == "TGT003"
 
-    # SCN011 Mass Concurrent Recovery: 20 organiser + 200 synthetic = 220 workloads, deterministic
-    r11a = run_engine(ds, SimulationRequest(scenario_id="SCN011", seed=42)).to_result()
-    r11b = run_engine(ds, SimulationRequest(scenario_id="SCN011", seed=42)).to_result()
-    assert r11a.affected_workload_count == 220
-    assert r11a == r11b
-    assert r11a.plausibility_passed is True
-    assert any(p.rto_breakdown.queue_minutes > 0 for p in r11a.workload_plans if p.verdict != Verdict.BLOCKED)
+    # SCN010 Mass Concurrent Recovery: 20 organiser + 200 synthetic = 220 workloads, deterministic
+    r10a = run_engine(ds, SimulationRequest(scenario_id="SCN010", seed=42)).to_result()
+    r10b = run_engine(ds, SimulationRequest(scenario_id="SCN010", seed=42)).to_result()
+    assert r10a.affected_workload_count == 220
+    assert r10a.workload_plans == r10b.workload_plans  # schedule_stats also carries the wall-clock scheduler time
+    assert r10a.plausibility_passed is True
+    assert any(p.rto_breakdown.queue_minutes > 0 for p in r10a.workload_plans if p.verdict != Verdict.BLOCKED)
 
 
 @given(

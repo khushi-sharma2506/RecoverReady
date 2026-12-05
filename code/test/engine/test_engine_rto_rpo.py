@@ -7,9 +7,10 @@ from engine_factories import INCIDENT
 from src.engine.assumptions import Assumptions
 from src.engine.rto_rpo import (
     RecoveryJob,
-    _place_on_target,
     RtoComponents,
+    _simulate,
     estimate_rpo,
+    max_min_rates,
     monte_carlo,
     schedule,
     transfer_minutes,
@@ -79,12 +80,43 @@ def test_second_job_queues_behind_the_first_on_one_slot():
     assert out["B"].components.queue == pytest.approx(out["A"].restore_finish)
 
 
+def _tx(placed, i):
+    return placed[i][3] - placed[i][2]
+
+
 def test_bandwidth_is_shared_across_parallel_streams():
     jobs = [_job("A", 100, (1,), slots=2), _job("B", 100, (2,), slots=2)]
-    one = _place_on_target(jobs, 1, Assumptions())
-    two = _place_on_target(jobs, 2, Assumptions())
-    assert two[0][3].transfer == pytest.approx(2 * one[0][3].transfer)
-    assert two[1][1] == 0 and one[1][1] == pytest.approx(one[0][2])
+    one, _ = _simulate(jobs, {"T": 1}, Assumptions(), None, "tier_weighted")
+    two, _ = _simulate(jobs, {"T": 2}, Assumptions(), None, "tier_weighted")
+    assert _tx(two, 0) == pytest.approx(2 * _tx(one, 0))
+    assert two[1][1] == 0 and one[1][1] == pytest.approx(one[0][4])
+
+
+def test_freed_bandwidth_goes_to_the_jobs_still_transferring():
+    """Small job finishes first; the big one then gets the whole link (processor sharing)."""
+    a = Assumptions()
+    jobs = [_job("A", 10, (1,), slots=2), _job("B", 100, (2,), slots=2)]
+    placed, _ = _simulate(jobs, {"T": 2}, a, None, "tier_weighted")
+    half_link = 100 * 8000 / (400 * a.network_efficiency * 60)
+    full_link = 100 * 8000 / (800 * a.network_efficiency * 60)
+    assert full_link < _tx(placed, 1) < half_link
+
+
+def test_shared_links_and_slots_never_exceed_their_limits():
+    a = Assumptions()
+    jobs = [RecoveryJob(f"W{i}", f"T{i % 2}", 1000.0, 3, 600.0, "Disk", "Linux", 50.0 + 30 * i, (i,),
+                        source_target_id="REPO", cross_region=i % 3 == 0) for i in range(12)]
+    placed, stats = _simulate(jobs, {"T0": 3, "T1": 3}, a, 700.0, "tier_weighted")
+    assert all(p[4] < float("inf") for p in placed)
+    for link, peak in stats.link_peak_mbps.items():
+        assert peak <= stats.link_capacity_mbps[link] + 1e-6, link
+    assert all(stats.peak_concurrent[t] <= 3 for t in ("T0", "T1"))
+    assert stats.link_peak_mbps["REPO"] == pytest.approx(600.0)  # the shared repository is the bottleneck
+
+
+def test_max_min_rates_fill_the_tightest_link_first():
+    rates = max_min_rates({1: ["A"], 2: ["A", "B"], 3: ["B"]}, {"A": 100.0, "B": 30.0})
+    assert rates[2] == pytest.approx(15.0) and rates[3] == pytest.approx(15.0) and rates[1] == pytest.approx(85.0)
 
 
 def test_extra_slots_never_worsen_the_weighted_finish():

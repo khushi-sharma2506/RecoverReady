@@ -11,6 +11,7 @@ const POLICIES = [
   { id: "tier_weighted", label: "Tier first", hint: "Highest tier recovers first (default)." },
   { id: "rto_first", label: "Tightest RTO first", hint: "Shortest recovery objective goes first." },
   { id: "size_first", label: "Smallest first", hint: "Small restores clear the queue early." },
+  { id: "fair_share", label: "Fair share", hint: "Tier first, but every waiting tier keeps a stream per target (A23)." },
 ];
 
 export async function render(main, { params, ref, signal, navigate }) {

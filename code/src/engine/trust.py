@@ -197,7 +197,8 @@ def usable_copies(
     for c in copies:
         t = targets[c.target_id]
         reason = target_unavailable_reason(t, scenario, down_targets, down_regions)
-        if reason is None and scenario.required_target_type and t.target_type != scenario.required_target_type:
+        if (reason is None and scenario.required_target_type and scenario.restrict_sources_to_required_type
+                and t.target_type != scenario.required_target_type):
             reason = f"{c.target_id} is {t.target_type}; scenario requires {scenario.required_target_type}"
         if reason is None:
             ok.append(c)
