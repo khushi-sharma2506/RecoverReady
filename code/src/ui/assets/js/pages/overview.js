@@ -1,7 +1,7 @@
 // Estate overview: inventory, policy exposure against RPO, targets, duties by role, recent runs.
 import { api, items } from "../api.js";
 import { state, ROLE_LABEL } from "../state.js";
-import { h, mount, pageHead, card, dataTable, chartTableToggle, badge, verdictBadge, openDrawer, fmtMinutes, fmtInt, fmt1, fmtGB, fmtDate, deviation, emptyState } from "../dom.js";
+import { h, mount, pageHead, card, dataTable, chartTableToggle, badge, verdictBadge, openDrawer, tabs, countUp, fmtMinutes, fmtInt, fmt1, fmtGB, fmtDate, deviation, emptyState } from "../dom.js";
 import { objectiveChart } from "../charts.js";
 import { scenarioPicker } from "./simulate.js";
 
@@ -56,13 +56,13 @@ export async function render(main, { ref, signal, navigate }) {
   const isolated = ref.targets.filter((t) => t.isolated).length;
 
   const tiles = h("div.grid.grid-4", null,
-    h("div.card.tile.accent", null, h("div.label", { text: "Workloads in scope" }), h("div.value.tnum", { text: fmtInt(wl.length) }),
+    h("div.card.tile.accent", null, h("div.label", { text: "Workloads in scope" }), countUp(h("div.value.tnum"), wl.length),
       h("div.foot", { text: tiers.map((t) => `${t}: ${wl.filter((w) => w.criticality === t).length}`).join(" · ") })),
-    h("div.card.tile", null, h("div.label", { text: "Backup policy can't meet RPO" }), h("div.value.tnum", null, String(policyGaps.length), h("small", { text: `of ${wl.length}` })),
+    h("div.card.tile", null, h("div.label", { text: "Backup policy can't meet RPO" }), h("div.value.tnum", null, countUp(h("span"), policyGaps.length), h("small", { text: `of ${wl.length}` })),
       h("div.foot", { text: "Backup interval longer than the RPO objective, before any incident." })),
-    h("div.card.tile", null, h("div.label", { text: "Recovery points" }), h("div.value.tnum", { text: fmtInt(totalPoints) }),
+    h("div.card.tile", null, h("div.label", { text: "Recovery points" }), countUp(h("div.value.tnum"), totalPoints, (n) => fmtInt(n), 1200),
       h("div.foot", { text: latestIssues ? `${latestIssues} workload(s) whose newest point is unverified or flagged` : "Newest point verified and clean everywhere" })),
-    h("div.card.tile", null, h("div.label", { text: "Recovery targets" }), h("div.value.tnum", null, String(ref.targets.length), h("small", { text: `${fmt1(freeTb)} TB free` })),
+    h("div.card.tile", null, h("div.label", { text: "Recovery targets" }), h("div.value.tnum", null, countUp(h("span"), ref.targets.length), h("small", { text: `${fmt1(freeTb)} TB free` })),
       h("div.foot", { text: `${isolated} isolated clean-room target(s)` })));
 
   /* policy exposure chart: interval vs RPO, reusing the objective chart */
@@ -129,15 +129,24 @@ export async function render(main, { ref, signal, navigate }) {
       h("p.small.muted", { text: ref.fourEyes || "" })));
 
   const recentHost = h("div", null, h("div.loading-line"));
+  const panels = {
+    inventory: card("Workload inventory", "Select a workload for its policy, safeguards and dependencies.", invHost, [tierSel, search]),
+    targets,
+    duties,
+    runs: card("Recent simulation runs", "Stored runs; every run is also written to the audit trail.", recentHost),
+  };
+  const panelHost = h("div");
+  const showPanel = (v) => mount(panelHost, h("div.tab-panel", null, panels[v] || panels.inventory));
+  const detailBar = tabs([["inventory", "Workload inventory", wl.length], ["targets", "Recovery targets", ref.targets.length], ["duties", "Separation of duties"], ["runs", "Recent runs"]],
+    "inventory", showPanel, { label: "Estate details" });
+  showPanel("inventory");
   mount(main,
     pageHead("Plan", "Estate overview", "What is protected, how often it is backed up, where it can be restored, and who may act on it."),
     h("div.stack", null,
       tiles,
       card("Simulate an incident", "Choose a scenario to open it in the simulator.", scenarioPicker(ref.scenarios, null, (sc) => navigate("simulate", { scenario: sc.scenario_id }))),
       exposure,
-      card("Workload inventory", "Select a workload for its policy, safeguards and dependencies.", invHost, [tierSel, search]),
-      h("div.grid.grid-2", null, targets, duties),
-      card("Recent simulation runs", "Stored runs; every run is also written to the audit trail.", recentHost)));
+      h("div.stack", { style: { gap: "14px" } }, detailBar, panelHost)));
 
   try {
     const sims = items(await api.simulations({ signal })).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 6);
