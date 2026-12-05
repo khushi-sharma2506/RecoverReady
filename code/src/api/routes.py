@@ -25,27 +25,32 @@ def get_dataset() -> Dataset:
 
 @router.get("/workloads")
 def list_workloads():
-    return {"items": [], "total": 0}
+    items = [w.model_dump() for w in get_dataset().workloads.values()]
+    return {"items": items, "total": len(items)}
 
 
 @router.get("/scenarios")
 def list_scenarios():
-    return {"items": [], "total": 0}
+    items = [s.model_dump() for s in get_dataset().scenarios.values()]
+    return {"items": items, "total": len(items)}
 
 
 @router.get("/targets")
 def list_targets():
-    return {"items": [], "total": 0}
+    items = [t.model_dump() for t in get_dataset().targets.values()]
+    return {"items": items, "total": len(items)}
 
 
 @router.get("/dependencies")
 def list_dependencies():
-    return {"items": [], "total": 0}
+    items = [d.model_dump() for d in get_dataset().dependencies]
+    return {"items": items, "total": len(items)}
 
 
 @router.get("/recovery-points/{workload_id}")
 def list_recovery_points(workload_id: str):
-    return {"workload_id": workload_id, "items": []}
+    items = [rp.model_dump() for rp in get_dataset().recovery_points if rp.workload_id == workload_id]
+    return {"workload_id": workload_id, "items": items, "total": len(items)}
 
 
 @router.post("/simulate", response_model=SimulationResult)
