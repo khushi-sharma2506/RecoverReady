@@ -1,20 +1,26 @@
-import hashlib
-import json
 import uuid
+from functools import lru_cache
 from typing import Dict
 from fastapi import APIRouter, HTTPException
+from src.engine import Dataset, load_dataset
+from src.engine import run_simulation as simulate_with_engine
 from src.models import (
     RestoreEvidence,
     RestoreRequest,
     SimulationRequest,
     SimulationResult,
-    Verdict,
     WhatIfRequest,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["RecoverReady"])
 
 SIMULATION_STORE: Dict[str, SimulationResult] = {}
+
+
+@lru_cache(maxsize=1)
+def get_dataset() -> Dataset:
+    """The organisers' synthetic data, loaded once (APP_DATA_DIR, else docs/Data and FAQs/data.zip)."""
+    return load_dataset()
 
 
 @router.get("/workloads")
@@ -44,17 +50,14 @@ def list_recovery_points(workload_id: str):
 
 @router.post("/simulate", response_model=SimulationResult)
 def run_simulation(request: SimulationRequest):
-    inputs_hash = hashlib.sha256(
-        json.dumps(request.model_dump(), sort_keys=True, default=str).encode()
-    ).hexdigest()[:16]
-    result = SimulationResult(
-        simulation_id=f"SIM-{uuid.uuid4().hex[:8].upper()}",
-        inputs_hash=inputs_hash,
-        scenario_id=request.scenario_id,
-        overall_verdict=Verdict.BLOCKED,
-        bottleneck_summary="Simulation engine not yet wired.",
-        corrective_actions=["Wire engine module in code/src/engine/"],
-    )
+    try:
+        dataset = get_dataset()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=f"Synthetic data not available: {exc}")
+    try:
+        result = simulate_with_engine(dataset, request)
+    except ValueError as exc:  # unknown scenario, workload, target or condition flag
+        raise HTTPException(status_code=400, detail=str(exc))
     SIMULATION_STORE[result.simulation_id] = result
     return result
 
