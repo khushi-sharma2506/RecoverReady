@@ -19,3 +19,8 @@ Name: Mrinal Gupta
 GitHub: mrinalg297
 Team: T06
 Date: 2026-12-05
+
+Name: Tashya Aryan
+GitHub: tashya924
+Team: T06
+Date: 2026-12-05
