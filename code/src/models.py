@@ -1,7 +1,13 @@
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class FrozenModel(BaseModel):
+    """Shared contract values are replaced with model_copy, never edited in place."""
+
+    model_config = ConfigDict(frozen=True)
 
 
 class TrustState(str, Enum):
@@ -26,7 +32,7 @@ class Role(str, Enum):
     RECOVERY_APPROVER = "RecoveryApprover"
 
 
-class Workload(BaseModel):
+class Workload(FrozenModel):
     workload_id: str
     workload_name: str
     application: str
@@ -40,7 +46,7 @@ class Workload(BaseModel):
     region: str
 
 
-class BackupPolicy(BaseModel):
+class BackupPolicy(FrozenModel):
     policy_id: str
     workload_id: str
     policy_name: str
@@ -55,7 +61,7 @@ class BackupPolicy(BaseModel):
     enabled: bool
 
 
-class RecoveryTarget(BaseModel):
+class RecoveryTarget(FrozenModel):
     target_id: str
     target_name: str
     target_type: str
@@ -70,7 +76,7 @@ class RecoveryTarget(BaseModel):
     enabled: bool
 
 
-class RecoveryPoint(BaseModel):
+class RecoveryPoint(FrozenModel):
     recovery_point_id: str
     workload_id: str
     job_id: str
@@ -86,7 +92,7 @@ class RecoveryPoint(BaseModel):
     rule_trace: List[str] = Field(default_factory=list)
 
 
-class BackupJob(BaseModel):
+class BackupJob(FrozenModel):
     job_id: str
     workload_id: str
     policy_id: str
@@ -100,14 +106,14 @@ class BackupJob(BaseModel):
     error_code: Optional[str] = None
 
 
-class DependencyEdge(BaseModel):
+class DependencyEdge(FrozenModel):
     dependency_id: str
     workload_id: str
     depends_on_workload_id: str
     dependency_type: str
 
 
-class Scenario(BaseModel):
+class Scenario(FrozenModel):
     scenario_id: str
     scenario_name: str
     description: str
@@ -128,7 +134,7 @@ class Scenario(BaseModel):
     synthetic_scale_count: int = 0
 
 
-class RtoBreakdown(BaseModel):
+class RtoBreakdown(FrozenModel):
     queue_minutes: float = 0.0
     retrieve_minutes: float = 0.0
     transfer_minutes: float = 0.0
@@ -142,7 +148,7 @@ class RtoBreakdown(BaseModel):
     measured_fields: List[str] = Field(default_factory=list)
 
 
-class SimulationRequest(BaseModel):
+class SimulationRequest(FrozenModel):
     scenario_id: str
     workload_ids: Optional[List[str]] = None
     target_id: Optional[str] = None
@@ -165,7 +171,7 @@ class WhatIfRequest(SimulationRequest):
     scheduling_policy: Literal["tier_weighted", "rto_first", "size_first"] = "tier_weighted"
 
 
-class WorkloadRecoveryPlan(BaseModel):
+class WorkloadRecoveryPlan(FrozenModel):
     workload_id: str
     workload_name: str
     wave: int
@@ -199,7 +205,7 @@ class WorkloadRecoveryPlan(BaseModel):
     corrective_actions: List[str] = Field(default_factory=list)
 
 
-class WhatIfWorkloadDelta(BaseModel):
+class WhatIfWorkloadDelta(FrozenModel):
     workload_id: str
     workload_name: str
     baseline_verdict: Verdict
@@ -215,7 +221,7 @@ class WhatIfWorkloadDelta(BaseModel):
     changed: bool = False
 
 
-class WhatIfComparison(BaseModel):
+class WhatIfComparison(FrozenModel):
     baseline_simulation_id: str
     modified_simulation_id: str
     baseline_verdict: Verdict
@@ -231,7 +237,7 @@ class WhatIfComparison(BaseModel):
     summary: str = ""
 
 
-class SimulationResult(BaseModel):
+class SimulationResult(FrozenModel):
     simulation_id: str
     inputs_hash: str
     scenario_id: str
@@ -266,7 +272,7 @@ class SimulationResult(BaseModel):
     simulation_only: bool = True
 
 
-class RestoreRequest(BaseModel):
+class RestoreRequest(FrozenModel):
     workload_id: str
     recovery_point_id: str
     target_id: str
@@ -278,7 +284,7 @@ class RestoreRequest(BaseModel):
     execute_immediately: bool = True
 
 
-class RestoreApprovalRequest(BaseModel):
+class RestoreApprovalRequest(FrozenModel):
     approved_by: str
     approver_role: Role = Role.RECOVERY_APPROVER
     decision: Literal["APPROVE", "REJECT"]  # required: anything else is rejected, never treated as approval
@@ -290,7 +296,7 @@ class RestoreApprovalRequest(BaseModel):
         return value.strip().upper() if isinstance(value, str) else value
 
 
-class RestoreEvidence(BaseModel):
+class RestoreEvidence(FrozenModel):
     restore_id: str
     workload_id: str
     recovery_point_id: str

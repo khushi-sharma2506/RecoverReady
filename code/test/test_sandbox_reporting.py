@@ -2,8 +2,15 @@
 
 import json
 
-from src.reporting import generate_reports
+import pytest
+from pydantic import ValidationError
+
+from src.adapters import load_all_datasets
+from src.engine import dataset_from_bundle, report_plans, run_engine
+from src.models import SimulationRequest
+from src.reporting import generate_reports, generate_simulation_reports
 from src.sandbox import run_controlled_restores
+from src.sandbox.generator import generate_synthetic_dataset, verify_synthetic_dataset
 
 
 PLAN = {
@@ -51,3 +58,54 @@ def test_report_escapes_user_controlled_text():
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
     assert "<b>bad</b>" not in html
+
+
+def test_multi_workload_management_summary_is_separate_and_compact():
+    dataset = dataset_from_bundle(load_all_datasets())
+    run = run_engine(dataset, SimulationRequest(scenario_id="SCN002"))
+    reports = generate_simulation_reports(
+        run.to_result(), dataset.scenarios["SCN002"], report_plans(run)
+    )
+    assert len(reports["technical_json"]["sections"]) == 15
+    assert reports["management_markdown"] != reports["technical_markdown"]
+    assert reports["management_html"] != reports["technical_html"]
+    assert len(reports["management_markdown"]) < 2500
+    assert "@page{size:A4" in reports["management_html"]
+    assert reports["management_json"]["affected_workloads_count"] == 8
+
+
+def test_multi_workload_report_includes_what_if_comparison():
+    dataset = dataset_from_bundle(load_all_datasets())
+    run = run_engine(dataset, SimulationRequest(scenario_id="SCN002"))
+    result = run.to_result().model_dump(mode="json")
+    result["comparison"] = {"summary": "Bandwidth improved recovery time", "baseline_simulation_id": "SIM-BASE"}
+    reports = generate_simulation_reports(result, dataset.scenarios["SCN002"], report_plans(run))
+    assert reports["technical_json"]["sections"]["13_what_if_recommendations"]["comparison"]["baseline_simulation_id"] == "SIM-BASE"
+    assert "Bandwidth improved recovery time" in reports["management_markdown"]
+
+
+def test_shared_contract_models_are_frozen():
+    workload = load_all_datasets().workloads[0]
+    with pytest.raises(ValidationError):
+        workload.workload_name = "changed"
+
+
+def test_reproducible_synthetic_payload_and_manifest(tmp_path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    one = generate_synthetic_dataset(first, total_mb=1, seed=19)
+    two = generate_synthetic_dataset(second, total_mb=1, seed=19)
+    assert one["payload_bytes"] == 1024 * 1024
+    assert {k: v["sha256"] for k, v in one["files"].items()} == {
+        k: v["sha256"] for k, v in two["files"].items()
+    }
+    assert one["files"]["duplicate-a.bin"]["sha256"] == one["files"]["duplicate-b.bin"]["sha256"]
+    assert verify_synthetic_dataset(first)["verified"]
+    (first / "unexpected.txt").write_text("unexpected", encoding="utf-8")
+    with pytest.raises(ValueError, match="inventory"):
+        verify_synthetic_dataset(first)
+    (first / "unexpected.txt").unlink()
+    with (first / "transactions.csv").open("a", encoding="utf-8") as stream:
+        stream.write("501,9999,12.00\n")
+    with pytest.raises(ValueError, match="Manifest mismatch"):
+        verify_synthetic_dataset(first)

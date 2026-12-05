@@ -49,8 +49,9 @@ def run_preflight() -> Dict[str, Any]:
         "code/src/models.py",
         "code/src/api/routes.py",
         "code/src/persistence.py",
-        "code/src/ui/package.json",
-        "code/src/ui/dist/index.html",
+        "code/src/ui/index.html",
+        "code/src/ui/assets/css/app.css",
+        "code/src/ui/assets/js/main.js",
         "docs/SCENARIO_CATALOG.md",
         "docs/FINAL_AUDIT.md",
         "docs/Data and FAQs/data.zip",
@@ -112,16 +113,26 @@ def run_preflight() -> Dict[str, Any]:
 
         sim_failures = []
         last_sim_id = None
+        scn002_sim_id = None
         for sid in [s.scenario_id for s in bundle.scenarios] + [s.scenario_id for s in extended]:
             r = client.post("/api/v1/simulate", json={"scenario_id": sid, "seed": 42})
             if r.status_code != 200 or not r.json().get("plausibility_passed"):
                 sim_failures.append(f"{sid}: status={r.status_code}")
             else:
                 last_sim_id = r.json()["simulation_id"]
+                if sid == "SCN002":
+                    scn002_sim_id = last_sim_id
         record("simulate_all_11_scenarios", len(sim_failures) == 0, "All 11 scenarios simulated & plausibility-verified" if not sim_failures else f"Failures: {sim_failures}")
 
         rep = client.get(f"/api/v1/reports/{last_sim_id}/json") if last_sim_id else None
         record("report_generation", rep is not None and rep.status_code == 200 and len(rep.json().get("sections", {})) == 15, f"sections={len(rep.json().get('sections', {})) if rep else 0}")
+        management = client.get(f"/api/v1/reports/{last_sim_id}/management/markdown") if last_sim_id else None
+        record(
+            "one_page_management_summary",
+            management is not None and management.status_code == 200
+            and "Management Summary" in management.text and len(management.text) < 2500,
+            f"characters={len(management.text) if management else 0}",
+        )
 
         rst = client.post(
             "/api/v1/restore",
@@ -136,6 +147,18 @@ def run_preflight() -> Dict[str, Any]:
             },
         )
         record("controlled_restore_smoke", rst.status_code == 200 and rst.json().get("hash_match") is True, f"status={rst.json().get('status')}, hash_match={rst.json().get('hash_match')}")
+        evidence_report = client.get(f"/api/v1/reports/{scn002_sim_id}/json") if scn002_sim_id else None
+        evidence_items = (
+            evidence_report.json().get("sections", {}).get("14_controlled_restore_evidence", [])
+            if evidence_report is not None and evidence_report.status_code == 200 else []
+        )
+        record(
+            "restore_evidence_in_report",
+            rst.status_code == 200 and any(
+                item.get("restore_id") == rst.json().get("restore_id") for item in evidence_items
+            ),
+            f"evidence_items={len(evidence_items)}",
+        )
 
         aud = client.get("/api/v1/audit/verify")
         record("audit_chain_verify", aud.status_code == 200 and aud.json().get("valid") is True, str(aud.json()))

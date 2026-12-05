@@ -253,3 +253,100 @@ def test_all_five_scenarios_and_edge_cases():
         )
         assert bad_restore.status_code == 200
         assert bad_restore.json()["status"] == "BLOCKED"
+
+
+def test_what_if_report_contains_comparison_and_invalid_baseline_has_no_side_effect():
+    baseline = client.post("/api/v1/simulate", json={"scenario_id": "SCN002"}).json()
+    before = client.get("/api/v1/simulations").json()["total"]
+    invalid = client.post("/api/v1/what-if", json={
+        "scenario_id": "SCN002", "baseline_simulation_id": "SIM-DOES-NOT-EXIST",
+        "bandwidth_mbps_override": 1600,
+    })
+    assert invalid.status_code == 404
+    assert client.get("/api/v1/simulations").json()["total"] == before
+
+    modified = client.post("/api/v1/what-if", json={
+        "scenario_id": "SCN002", "baseline_simulation_id": baseline["simulation_id"],
+        "bandwidth_mbps_override": 1600,
+    }).json()
+    report = client.get(f"/api/v1/reports/{modified['simulation_id']}/json").json()
+    comparison = report["sections"]["13_what_if_recommendations"]["comparison"]
+    assert comparison["baseline_simulation_id"] == baseline["simulation_id"]
+    management = client.get(f"/api/v1/reports/{modified['simulation_id']}/management/json")
+    assert management.status_code == 200
+    assert management.json()["comparison_summary"]
+
+
+def test_report_refreshes_after_controlled_restore():
+    simulation = client.post("/api/v1/simulate", json={"scenario_id": "SCN002"}).json()
+    report_url = f"/api/v1/reports/{simulation['simulation_id']}"
+    before = client.get(report_url + "/json").json()
+    assert before["sections"]["14_controlled_restore_evidence"] == []
+
+    restored = client.post("/api/v1/restore", json={
+        "workload_id": "WL001", "recovery_point_id": "RP00001", "target_id": "TGT003",
+        "requested_by": "engineer-1", "approved_by": "approver-2",
+        "role": Role.BACKUP_ENGINEER.value, "scenario_id": "SCN002",
+    })
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["status"] == "COMPLETED"
+
+    after = client.get(report_url + "/json").json()
+    evidence = after["sections"]["14_controlled_restore_evidence"]
+    assert any(item["restore_id"] == restored.json()["restore_id"] for item in evidence)
+    summary = client.get(report_url + "/management/json").json()
+    assert summary["validated_restores"] == 1
+    html_report = client.get(report_url + "/management/html")
+    assert html_report.status_code == 200
+    assert "Management Summary" in html_report.text
+    markdown_report = client.get(report_url + "/management/markdown")
+    assert markdown_report.status_code == 200
+    assert len(markdown_report.text) < 2500
+
+
+def test_token_mode_rejects_spoofed_actor_and_role(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("RECOVERREADY_AUTH_MODE", "token")
+    monkeypatch.setenv("RECOVERREADY_ACTOR_TOKENS_JSON", '{"engineer-1":{"role":"BackupEngineer","token":"test-secret"}}')
+    payload = {"scenario_id": "SCN002"}
+    assert client.post("/api/v1/simulate", json=payload).status_code == 401
+    headers = {"X-Actor": "engineer-1", "Authorization": "Bearer test-secret"}
+    assert client.post("/api/v1/simulate", json=payload, headers=headers).status_code == 200
+    assert client.post("/api/v1/simulate", json=payload, headers={**headers, "X-Role": "RecoveryApprover"}).status_code == 401
+
+
+def test_token_mode_requires_independent_restore_approval(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("RECOVERREADY_AUTH_MODE", "token")
+    monkeypatch.setenv("RECOVERREADY_ACTOR_TOKENS_JSON", (
+        '{"engineer-1":{"role":"BackupEngineer","token":"engineer-secret"},'
+        '"approver-1":{"role":"RecoveryApprover","token":"approver-secret"}}'
+    ))
+    request = {
+        "workload_id": "WL001", "recovery_point_id": "RP00001", "target_id": "TGT003",
+        "scenario_id": "SCN002", "requested_by": "engineer-1",
+        "role": Role.BACKUP_ENGINEER.value, "execute_immediately": False,
+    }
+    engineer_headers = {"Authorization": "Bearer engineer-secret", "Idempotency-Key": "token-restore-1"}
+    direct = client.post("/api/v1/restore", json={**request, "execute_immediately": True,
+        "approved_by": "approver-1"}, headers=engineer_headers)
+    assert direct.status_code == 403
+
+    pending = client.post("/api/v1/restore", json=request, headers=engineer_headers)
+    assert pending.status_code == 200, pending.text
+    restore_id = pending.json()["restore_id"]
+    assert pending.json()["status"] == "PENDING_APPROVAL"
+    collision = client.post("/api/v1/restore", json={**request, "target_id": "TGT001"},
+        headers=engineer_headers)
+    assert collision.status_code == 409
+
+    approval = {"approved_by": "approver-1", "approver_role": Role.RECOVERY_APPROVER.value,
+        "decision": "APPROVE"}
+    assert client.post(f"/api/v1/restore/{restore_id}/approve", json=approval,
+        headers={"Authorization": "Bearer engineer-secret"}).status_code == 401
+    approved = client.post(f"/api/v1/restore/{restore_id}/approve", json=approval,
+        headers={"Authorization": "Bearer approver-secret"})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "COMPLETED"
+    retry = client.post("/api/v1/restore", json=request, headers=engineer_headers)
+    assert retry.status_code == 200
+    assert retry.json()["restore_id"] == restore_id
+    assert retry.json()["status"] == "COMPLETED"
