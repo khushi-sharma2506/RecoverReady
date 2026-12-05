@@ -11,7 +11,14 @@ Typical use from the API:
 from .assumptions import DEFAULT_ASSUMPTIONS, Assumptions
 from .dataset import Dataset, dataset_from_bundle, load_dataset
 from .report_plan import report_plan, report_plans
-from .simulate import classify_points_for_workload, compare_results, run_engine, run_simulation
+from .simulate import (
+    RestoreAssessment,
+    assess_restore_point,
+    classify_points_for_workload,
+    compare_results,
+    run_engine,
+    run_simulation,
+)
 
 __all__ = [
     "Assumptions",
@@ -22,6 +29,8 @@ __all__ = [
     "run_engine",
     "run_simulation",
     "compare_results",
+    "assess_restore_point",
+    "RestoreAssessment",
     "classify_points_for_workload",
     "report_plan",
     "report_plans",

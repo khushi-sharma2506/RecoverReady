@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
 
 
 class TrustState(str, Enum):
@@ -156,7 +156,7 @@ class WhatIfRequest(SimulationRequest):
     unavailable_regions_override: Optional[List[str]] = None
     unavailable_targets_override: Optional[List[str]] = None
     require_clean_room_override: Optional[bool] = None
-    scheduling_policy: str = "tier_weighted"
+    scheduling_policy: Literal["tier_weighted", "rto_first", "size_first"] = "tier_weighted"
 
 
 class WorkloadRecoveryPlan(BaseModel):
@@ -254,8 +254,13 @@ class RestoreRequest(BaseModel):
 class RestoreApprovalRequest(BaseModel):
     approved_by: str
     approver_role: Role = Role.RECOVERY_APPROVER
-    decision: str = "APPROVE"  # APPROVE or REJECT
+    decision: Literal["APPROVE", "REJECT"]  # required: anything else is rejected, never treated as approval
     comment: Optional[str] = None
+
+    @field_validator("decision", mode="before")
+    @classmethod
+    def _normalise_decision(cls, value: Any) -> Any:
+        return value.strip().upper() if isinstance(value, str) else value
 
 
 class RestoreEvidence(BaseModel):

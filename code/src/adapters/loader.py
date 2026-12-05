@@ -38,8 +38,13 @@ def _resolve_default_data_source() -> Path:
         Path.cwd() / "docs" / "Data and FAQs" / "data.zip",
     ]
     for candidate in candidates:
-        if candidate.exists():
+        if candidate.is_file():
             return candidate
+        # A folder only counts if it really holds the files; also accept the zip's own data/ layout
+        # one level down, so a stray or half-extracted folder can't hide data.zip.
+        for folder in (candidate, candidate / "data"):
+            if folder.is_dir() and all((folder / name).is_file() for name in EXPECTED_DATASET_FILES):
+                return folder
     return DEFAULT_DATA_DIR
 
 EXPECTED_DATASET_FILES = (

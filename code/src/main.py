@@ -16,7 +16,16 @@ from src.api.routes import get_bundle  # noqa: E402
 from src.api.routes import router as api_router  # noqa: E402
 from src.guardrails import SYNTHETIC_WATERMARK, is_simulation_only  # noqa: E402
 
-UI_DIST_DIR = CODE_DIR / "src" / "ui" / "dist"
+# Static UI: plain HTML/CSS/ES modules, no build step and no third-party JavaScript.
+UI_DIR = CODE_DIR / "src" / "ui"
+
+# The UI only ever loads its own files and talks to this origin.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; "
+    "base-uri 'none'; form-action 'self'"
+)
+REPORT_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'"
 
 app = FastAPI(
     title="RecoverReady: Data Protection & Recovery Simulator",
@@ -24,27 +33,48 @@ app = FastAPI(
     description="API-first cyber-recovery readiness & simulation platform (SIMULATION_ONLY).",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Cross-origin access is off unless origins are listed explicitly (comma-separated).
+_cors_origins = [o.strip() for o in os.getenv("RECOVERREADY_CORS_ORIGINS", "").split(",") if o.strip()]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-Role", "X-Actor", "Idempotency-Key"],
+    )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    path = request.url.path
+    if path.startswith("/api/v1/reports/"):
+        # Generated reports carry one inline <style> block and no scripts at all.
+        response.headers.setdefault("Content-Security-Policy", REPORT_CONTENT_SECURITY_POLICY)
+    elif not path.startswith(("/docs", "/redoc")):  # Swagger UI loads its own CDN assets
+        response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+    if path == "/" or path.startswith("/assets/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
 
 app.include_router(api_router)
 
-if (UI_DIST_DIR / "assets").is_dir():
+if (UI_DIR / "assets").is_dir():
     app.mount(
         "/assets",
-        StaticFiles(directory=str(UI_DIST_DIR / "assets")),
+        StaticFiles(directory=str(UI_DIR / "assets")),
         name="ui-assets",
     )
 
 
-@app.get("/")
+@app.get("/", include_in_schema=False)
 def root(request: Request):
-    index_file = UI_DIST_DIR / "index.html"
+    index_file = UI_DIR / "index.html"
     accept = request.headers.get("accept", "")
     if index_file.is_file() and "application/json" not in accept:
         return FileResponse(index_file)

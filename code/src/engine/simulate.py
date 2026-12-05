@@ -28,6 +28,7 @@ from src.models import (
     Scenario,
     SimulationRequest,
     SimulationResult,
+    TrustState,
     Verdict,
     WhatIfComparison,
     WhatIfRequest,
@@ -294,7 +295,7 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         if request.unavailable_targets_override is not None:
             scn_updates["unavailable_targets"] = list(request.unavailable_targets_override)
         if request.require_clean_room_override is not None:
-            scn_updates["required_target_type"] = "Isolated Vault" if request.require_clean_room_override else None
+            scn_updates["required_target_type"] = a.isolated_copy_target_type if request.require_clean_room_override else None
             if not request.require_clean_room_override and scenario.scenario_type in a.clean_room_scenario_types:
                 a = a.with_overrides(clean_room_scenario_types=())
         if scn_updates:
@@ -305,6 +306,13 @@ def run_engine(dataset: Dataset, request: Request, assumptions: Optional[Assumpt
         raise ValueError(f"Unknown workload(s): {unknown}")
     if request.target_id and request.target_id not in dataset.targets:
         raise ValueError(f"Unknown target '{request.target_id}'")
+    if isinstance(request, WhatIfRequest):
+        bad_prio = sorted(w for w in request.priority_overrides if w not in dataset.workloads)
+        if bad_prio:
+            raise ValueError(f"Unknown workload(s) in priority_overrides: {bad_prio}")
+        bad_tgt = sorted(t for t in (request.unavailable_targets_override or []) if t not in dataset.targets)
+        if bad_tgt:
+            raise ValueError(f"Unknown target(s) in unavailable_targets_override: {bad_tgt}")
 
     cond = parse_conditions(request.condition_flags, dataset)
     removed = list(cond.removed_edges)
@@ -673,3 +681,75 @@ def classify_points_for_workload(dataset: Dataset, workload_id: str, scenario_id
         dataset.points_for(workload_id), dataset.jobs, dataset.policies.get(workload_id), scenario, dataset.targets, a
     )
     return [d.point for d in decisions]
+
+
+@dataclass(frozen=True)
+class RestoreAssessment:
+    """Whether one recovery point may be restored, decided by the same trust rules as the simulation."""
+
+    workload_id: str
+    recovery_point_id: str
+    scenario_id: Optional[str]
+    trust_state: TrustState
+    reasons: List[str]
+    usable_copy_targets: List[str]
+    copy_issues: List[str]
+
+    @property
+    def approved(self) -> bool:
+        return self.trust_state == TrustState.TRUSTED and bool(self.usable_copy_targets)
+
+    @property
+    def blocked_reason(self) -> Optional[str]:
+        if self.trust_state != TrustState.TRUSTED:
+            return f"{self.recovery_point_id} is {self.trust_state.value}: " + "; ".join(self.reasons)
+        if not self.usable_copy_targets:
+            return f"{self.recovery_point_id} has no reachable copy: " + "; ".join(self.copy_issues)
+        return None
+
+
+def assess_restore_point(dataset: Dataset, workload_id: str, recovery_point_id: str,
+                         scenario_id: Optional[str] = None,
+                         assumptions: Optional[Assumptions] = None) -> RestoreAssessment:
+    """Decide if a point is an approved source for a controlled restore.
+
+    Raises ValueError for an unknown workload, point or scenario, or a point that belongs to another
+    workload. With a scenario, every trust rule applies (compromise window, required scan, immutability,
+    unavailable targets). Without one there is no incident, so the point is judged as of the workload's
+    newest backup: job status, integrity, malware scan (A14), retention and target availability still
+    apply; the compromise-window and fault-time rules cannot.
+    """
+    a = assumptions or DEFAULT_ASSUMPTIONS
+    if workload_id not in dataset.workloads:
+        raise ValueError(f"Unknown workload '{workload_id}'")
+    points = dataset.points_for(workload_id)
+    point = next((p for p in points if p.recovery_point_id == recovery_point_id), None)
+    if point is None:
+        owner = next((p.workload_id for p in dataset.recovery_points if p.recovery_point_id == recovery_point_id), None)
+        if owner is None:
+            raise ValueError(f"Unknown recovery point '{recovery_point_id}'")
+        raise ValueError(f"Recovery point '{recovery_point_id}' belongs to {owner}, not {workload_id}")
+    if scenario_id is not None:
+        if scenario_id not in dataset.scenarios:
+            raise ValueError(f"Unknown scenario '{scenario_id}'")
+        scenario = dataset.scenarios[scenario_id]
+    else:
+        scenario = Scenario(
+            scenario_id="AD_HOC_RESTORE",
+            scenario_name="Ad-hoc controlled restore",
+            description="No incident scenario: judged as of the workload's newest backup.",
+            scenario_type="CONTROLLED_RESTORE",
+            incident_time=points[0].created_time,
+        )
+    decisions = classify_workload_points(points, dataset.jobs, dataset.policies.get(workload_id), scenario,
+                                         dataset.targets, a)
+    d = next(x for x in decisions if x.point_id == recovery_point_id)
+    return RestoreAssessment(
+        workload_id=workload_id,
+        recovery_point_id=recovery_point_id,
+        scenario_id=scenario_id,
+        trust_state=d.state,
+        reasons=list(d.reasons),
+        usable_copy_targets=[c.target_id for c in d.usable_copies],
+        copy_issues=list(d.copy_issues),
+    )
