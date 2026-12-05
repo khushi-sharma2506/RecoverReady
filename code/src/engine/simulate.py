@@ -93,7 +93,6 @@ from .third_party import ExternalConditions, assess_external
 from .validators import platform_validation
 from .reliability import score_simulation, score_workload
 from .replication import ReplicationConditions, Replicas
-from .reliability import score_simulation, score_workload
 from .replication import lag_minutes as replication_lag
 from .identity import assess_identity
 from .trust import Selection, classify_workload_points, select_recovery_point, target_unavailable_reason
