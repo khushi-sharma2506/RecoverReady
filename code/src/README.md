@@ -9,4 +9,4 @@
 - `guardrails/`: `SIMULATION_ONLY=true`, 4-role RBAC, 4-eyes restore approval, `RR-SYNTHETIC` watermark validation, and SHA-256 hash-chained audit log.
 - `sandbox/`: Isolated temporary clean-room restore execution (with Restic CLI support when installed) and SHA-256 / SQLite integrity validation.
 - `reporting/`: Single-workload and 15-section multi-workload report generators in JSON, HTML, and Markdown.
-- `ui/`: React + TypeScript + Vite + React Flow + Recharts enterprise dashboard.
+- `ui/`: static dashboard in plain HTML, CSS and ES modules (no build step), served under a strict CSP. Pages: overview, step-by-step scenario walkthrough with report downloads, what-if lab, backup trust, dependencies, controlled restore, reports and audit trail.
