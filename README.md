@@ -44,9 +44,19 @@ The index uses `round(raw component points × verdict limit / 100)`, with verdic
 - **Interactive Dashboard:** 7 pages (overview, simulate, what-if lab, backup trust, dependencies, controlled restore, reports and audit) with a red Wells Fargo-style header and an **Operator | Approver** persona switch (see "Roles and personas" below). Objective-versus-estimate charts for RPO and RTO with deviations and reasons, a recovery timeline, a dependency graph, and a table view behind every chart. Plain HTML, CSS and ES modules served under a strict Content Security Policy: no build step and no third-party JavaScript.
 
 ## Architecture
-![RecoverReady Architecture](artifacts/arch/architecture.svg)
 
-See [artifacts/arch/architecture.svg](artifacts/arch/architecture.svg) and [artifacts/arch/ARCHITECTURE.md](artifacts/arch/ARCHITECTURE.md).
+```mermaid
+flowchart TB
+    DS["1. Synthetic Data Sources<br/>workloads · policies · dependencies · targets · recovery points · scenarios"]
+    AD["2. Adapters &amp; Guardrails<br/>DatasetBundle · Mock REST · SIMULATION_ONLY · 4-Role RBAC · 4-Eyes · Audit Chain"]
+    EN["3. Deterministic Simulation Engine<br/>Trust Classifier · NetworkX Waves &amp; Cycles · RPO/RTO + Monte Carlo P50/P90 · Explainability"]
+    API["4. FastAPI Backend (0.0.0.0:8080)<br/>/api/v1/* REST API · OpenAPI /docs · SQLite Persistence"]
+    OUT["5. Outputs &amp; Execution<br/>Interactive 7-Page UI · Isolated Sandbox Restores · 15-Section Reports"]
+
+    DS --> AD --> EN --> API --> OUT
+```
+
+See [artifacts/arch/ARCHITECTURE.md](artifacts/arch/ARCHITECTURE.md) for detailed component notes.
 
 The FastAPI backend (`code/src/main.py`, `code/src/api/routes.py`) serves both the static frontend (`code/src/ui/`: plain HTML, CSS and ES modules, no build step) and the `/api/v1/*` REST endpoints on `0.0.0.0:8080`. It coordinates data loading (`code/src/adapters/`), deterministic simulation (`code/src/engine/`), security guardrails (`code/src/guardrails/`), isolated sandbox execution (`code/src/sandbox/`), 15-section reporting (`code/src/reporting/`), and SQLite persistence (`code/src/persistence.py`).
 
