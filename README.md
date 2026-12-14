@@ -8,6 +8,8 @@
 
 RecoverReady is an enterprise cyber-recovery readiness, simulation, and decision-support platform built for **Wells Fargo Code"IT"On Hackathon 2026 — UC02**. It shifts recovery governance from static backup job compliance to measurable, explainable recovery confidence without touching production infrastructure.
 
+![RecoverReady Estate Overview](artifacts/screenshots/01-overview.jpg)
+
 ## Table of Contents
 - [Problem](#problem)
 - [Solution](#solution)
@@ -42,6 +44,8 @@ The index uses `round(raw component points × verdict limit / 100)`, with verdic
 - **Interactive Dashboard:** 7 pages (overview, simulate, what-if lab, backup trust, dependencies, controlled restore, reports and audit) with a red Wells Fargo-style header and an **Operator | Approver** persona switch (see "Roles and personas" below). Objective-versus-estimate charts for RPO and RTO with deviations and reasons, a recovery timeline, a dependency graph, and a table view behind every chart. Plain HTML, CSS and ES modules served under a strict Content Security Policy: no build step and no third-party JavaScript.
 
 ## Architecture
+![RecoverReady Architecture](artifacts/arch/architecture.svg)
+
 See [artifacts/arch/architecture.svg](artifacts/arch/architecture.svg) and [artifacts/arch/ARCHITECTURE.md](artifacts/arch/ARCHITECTURE.md).
 
 The FastAPI backend (`code/src/main.py`, `code/src/api/routes.py`) serves both the static frontend (`code/src/ui/`: plain HTML, CSS and ES modules, no build step) and the `/api/v1/*` REST endpoints on `0.0.0.0:8080`. It coordinates data loading (`code/src/adapters/`), deterministic simulation (`code/src/engine/`), security guardrails (`code/src/guardrails/`), isolated sandbox execution (`code/src/sandbox/`), 15-section reporting (`code/src/reporting/`), and SQLite persistence (`code/src/persistence.py`).
