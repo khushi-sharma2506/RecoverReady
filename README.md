@@ -47,13 +47,37 @@ The index uses `round(raw component points × verdict limit / 100)`, with verdic
 
 ```mermaid
 flowchart TB
-    DS["1. Synthetic Data Sources<br/>workloads · policies · dependencies · targets · recovery points · scenarios"]
-    AD["2. Adapters &amp; Guardrails<br/>DatasetBundle · Mock REST · SIMULATION_ONLY · 4-Role RBAC · 4-Eyes · Audit Chain"]
-    EN["3. Deterministic Simulation Engine<br/>Trust Classifier · NetworkX Waves &amp; Cycles · RPO/RTO + Monte Carlo P50/P90 · Explainability"]
-    API["4. FastAPI Backend (0.0.0.0:8080)<br/>/api/v1/* REST API · OpenAPI /docs · SQLite Persistence"]
-    OUT["5. Outputs &amp; Execution<br/>Interactive 7-Page UI · Isolated Sandbox Restores · 15-Section Reports"]
+    subgraph Client["Client Layer"]
+        UI["Interactive 7-Page Web UI<br/>(HTML / CSS / ES Modules)"]
+        API_CLI["API Clients / OpenAPI /docs"]
+    end
 
-    DS --> AD --> EN --> API --> OUT
+    subgraph Gateway["API &amp; Security Layer (FastAPI · 0.0.0.0:8080)"]
+        ROUTES["REST Router (/api/v1/*)"]
+        GUARD["Guardrails<br/>(SIMULATION_ONLY · RBAC · 4-Eyes · Audit)"]
+    end
+
+    subgraph Core["Core Services"]
+        ENGINE["Simulation Engine<br/>(Trust · NetworkX Waves · RPO/RTO · Monte Carlo)"]
+        SANDBOX["Isolated Restore Sandbox<br/>(SHA-256 &amp; DB Integrity)"]
+        REPORT["15-Section Report Generator<br/>(JSON · HTML · Markdown)"]
+    end
+
+    subgraph Data["Data &amp; Persistence Layer"]
+        ADAPTERS["Data Adapters<br/>(Synthetic CSV/JSON · Mock REST)"]
+        SQLITE["SQLite Store<br/>(Runs · Reports · Audit Chain)"]
+    end
+
+    UI --> ROUTES
+    API_CLI --> ROUTES
+    ROUTES --> GUARD
+    ROUTES --> ENGINE
+    ROUTES --> SANDBOX
+    ROUTES --> REPORT
+    ENGINE --> ADAPTERS
+    ROUTES --> SQLITE
+    SANDBOX --> SQLITE
+    REPORT --> SQLITE
 ```
 
 See [artifacts/arch/ARCHITECTURE.md](artifacts/arch/ARCHITECTURE.md) for detailed component notes.
