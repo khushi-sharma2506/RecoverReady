@@ -1,5 +1,11 @@
 # RecoverReady: Data Protection & Recovery Simulator
 
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)
+![Tests](https://img.shields.io/badge/Tests-Offline%20Pytest-006C10)
+![Demo](https://img.shields.io/badge/Demo-YouTube-FF0000?logo=youtube&logoColor=white)
+
 RecoverReady is an enterprise cyber-recovery readiness, simulation, and decision-support platform built for **Wells Fargo Code"IT"On Hackathon 2026 — UC02**. It shifts recovery governance from static backup job compliance to measurable, explainable recovery confidence without touching production infrastructure.
 
 ## Table of Contents
