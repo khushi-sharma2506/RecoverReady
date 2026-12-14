@@ -210,3 +210,32 @@ The Approver restriction is **UI-level only**: the backend still lets `RecoveryA
 - [mrinalg297](https://github.com/mrinalg297): Deterministic Simulation Engine
 - [Ahsan47-HQ](https://github.com/Ahsan47-HQ): Docker, Sandbox Restores, Reporting & Offline Tests
 - [Tashya924](https://github.com/Tashya924): Frontend & Presentation
+
+---
+
+## Demo & Screenshots
+
+- **Watch the 3–5 min Demo Video:** https://youtu.be/d0hpefR8Uq0
+
+<details>
+<summary><strong>Click to expand UI Screenshots (6 views)</strong></summary>
+
+### 1. Estate Overview
+![Estate Overview](artifacts/screenshots/01-overview.jpg)
+
+### 2. Scenario Simulator
+![Scenario Simulator](artifacts/screenshots/02-simulator.jpg)
+
+### 3. Backup Trust & Recovery Point Selection
+![Backup Trust](artifacts/screenshots/03-backup-trust.jpg)
+
+### 4. What-If Sensitivity Lab
+![What-If Lab](artifacts/screenshots/04-what-if-lab.jpg)
+
+### 5. Dependency Graph & Recovery Waves
+![Dependencies](artifacts/screenshots/05-dependencies.jpg)
+
+### 6. Controlled Sandbox Restore (Four-Eyes Approval)
+![Controlled Restore](artifacts/screenshots/06-controlled-restore.jpg)
+
+</details>
